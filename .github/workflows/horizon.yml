@@ -1,0 +1,33 @@
+name: Horizon monitor
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+concurrency: horizon
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
+    steps:
+      - id: cfg
+        run: |
+          R=$(curl -fsS -H "Authorization: Bearer ${{ secrets.INGEST_TOKEN }}" "${{ secrets.INGEST_URL }}/api/scraper/config?force=$FORCE")
+          echo "due=$(echo "$R" | jq -r '.due')" >> "$GITHUB_OUTPUT"
+      - if: steps.cfg.outputs.due == 'true'
+        uses: actions/checkout@v4
+      - if: steps.cfg.outputs.due == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - if: steps.cfg.outputs.due == 'true'
+        run: npm install && npx playwright install --with-deps chromium
+      - if: steps.cfg.outputs.due == 'true'
+        run: node scrape.mjs
+        env:
+          HORIZON_EMAIL: ${{ secrets.HORIZON_EMAIL }}
+          HORIZON_PASSWORD: ${{ secrets.HORIZON_PASSWORD }}
+          INGEST_URL: ${{ secrets.INGEST_URL }}
+          INGEST_TOKEN: ${{ secrets.INGEST_TOKEN }}
+          USER_ID: ${{ secrets.USER_ID }}
