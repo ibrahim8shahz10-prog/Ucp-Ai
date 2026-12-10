@@ -7,7 +7,7 @@ const records = [];
 const seen = new Map();
 const okKinds = new Set();
 const notes = [];
-let dumped = false;
+let dumps = 0;
 
 class StopError extends Error {
   constructor(status, msg) { super(msg || status); this.status = status; }
@@ -74,44 +74,37 @@ async function login(page) {
   if (/\/web\/login/.test(page.url())) throw new StopError('auth_failed', 'still on login page');
 }
 
-async function dumpLinks(page, label) {
-  if (dumped) return;
-  dumped = true;
+// Debug helper: records the page URL, first text and links (max 4 times per run)
+async function dump(page, label) {
+  if (dumps >= 4) return;
+  dumps++;
   try {
-    const l = await page.evaluate(() =>
-      [...document.querySelectorAll('a[href],button')]
-        .map((e) => `${(e.innerText || e.getAttribute('aria-label') || '').trim().slice(0, 30)}>${(e.getAttribute('href') || e.className || '').toString().slice(0, 50)}`)
-        .filter((s) => s.length > 3).slice(0, 45));
-    notes.push(`MENU "${label}" not found at ${page.url()} :: ${l.join(' ; ')}`);
+    const info = await page.evaluate(() => ({
+      links: [...document.querySelectorAll('a[href],button')]
+        .map((e) => `${(e.innerText || e.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 30)}>${(e.getAttribute('href') || '').slice(0, 60)}`)
+        .filter((s) => s.length > 3).slice(0, 40),
+      text: document.body.innerText.replace(/\s+/g, ' ').slice(0, 300),
+    }));
+    notes.push(`DUMP "${label}" at ${page.url()} :: TEXT ${info.text} :: LINKS ${info.links.join(' ; ')}`);
   } catch {}
 }
 
-async function openMenu(page, label) {
-  if (!(await vis(page, label).isVisible().catch(() => false))) {
-    const burgers = [
-      '.o_menu_toggle', 'button[aria-label*="menu" i]', '.o_main_navbar button',
-      'header button', 'nav button', '.fa-bars', 'button:has(svg)',
-    ];
-    for (const sel of burgers) {
-      const b = page.locator(`${sel} >> visible=true`).first();
-      if (await b.count().catch(() => 0)) {
-        await b.click({ timeout: 3000 }).catch(() => {});
-        await page.waitForTimeout(900);
-        if (await vis(page, label).isVisible().catch(() => false)) break;
-      }
-    }
-  }
-  try {
-    await vis(page, label).click({ timeout: 8000 });
-  } catch (e) {
-    await dumpLinks(page, label);
-    throw e;
-  }
+async function goPage(page, path) {
+  await page.goto(BASE + path, { waitUntil: 'domcontentloaded' });
   await settle(page, 1800);
+  if (/\/web\/login|login\.microsoftonline\.com/.test(page.url()))
+    throw new StopError('auth_failed', 'session lost while opening ' + path);
 }
 
 async function tab(page, label) {
-  await page.getByRole('button', { name: label }).or(vis(page, label)).first().click({ timeout: 8000 });
+  try {
+    await page.getByRole('button', { name: label })
+      .or(page.getByRole('link', { name: label }))
+      .or(vis(page, label)).first().click({ timeout: 8000 });
+  } catch (e) {
+    await dump(page, `tab ${label}`);
+    throw e;
+  }
   await settle(page);
 }
 
@@ -123,17 +116,20 @@ async function contentLines(page, afterLabel) {
 
 // ---------- Attendance ----------
 async function scrapeAttendance(page) {
-  await openMenu(page, 'Attendance');
+  await goPage(page, '/student/attendance');
   const t = await bodyText(page);
   const re = /(?:^|\n)([^\n:]+?)[\s\n]+Attendance:\s*([\d.]+)\s*%/g;
   let m, i = 0;
   while ((m = re.exec(t))) add('attendance', m[1].trim(), 'percentage', { percent: parseFloat(m[2]) }, i++);
-  if (!i) throw new Error('no attendance rows: ' + t.slice(0, 300));
+  if (!i) {
+    await dump(page, 'attendance');
+    throw new Error('no attendance rows');
+  }
 }
 
 // ---------- Timetable ----------
 async function scrapeTimetable(page) {
-  await openMenu(page, 'Time Table');
+  await goPage(page, '/student/class/schedule');
   const lines = (await bodyText(page)).split('\n').map((s) => s.trim()).filter(Boolean);
   const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
   let day = null, cur = null, seq = 0;
@@ -154,19 +150,41 @@ async function scrapeTimetable(page) {
     if (cur) cur.lines.push(l);
   }
   flush();
-  if (!seq) throw new Error('no timetable blocks');
+  if (!seq) {
+    await dump(page, 'timetable');
+    throw new Error('no timetable blocks');
+  }
 }
 
 // ---------- Notifications ----------
 async function scrapeNotifications(page) {
-  await openMenu(page, 'Notifications');
+  await goPage(page, '/student/notifications');
   const lines = await contentLines(page, 'Notifications');
   lines.forEach((l, i) => { if (l.length > 3) add('notification', 'Horizon', l, { text: l }, i); });
 }
 
+// ---------- Open one course from the Results page ----------
+async function openCourse(page, code) {
+  await goPage(page, '/student/results');
+  const href = await page.evaluate((c) => {
+    const els = [...document.querySelectorAll('*')].filter((e) => e.children.length === 0 && e.textContent.trim() === c);
+    for (const e of els) {
+      const a = e.closest('a[href]');
+      if (a) return a.getAttribute('href');
+    }
+    return null;
+  }, code);
+  if (href && !href.startsWith('#') && !href.startsWith('javascript')) {
+    await page.goto(new URL(href, BASE).href, { waitUntil: 'domcontentloaded' });
+  } else {
+    await vis(page, code).click({ timeout: 8000 });
+  }
+  await settle(page, 1800);
+}
+
 // ---------- Results / Grade books / course tabs ----------
 async function scrapeCourses(page, wanted) {
-  await openMenu(page, 'Results & Exams');
+  await goPage(page, '/student/results');
   const lines = (await bodyText(page)).split('\n').map((s) => s.trim()).filter(Boolean);
   const courses = [];
   let start = lines.findIndex((l) => /^OBE RESULT/i.test(l)) + 1;
@@ -177,16 +195,17 @@ async function scrapeCourses(page, wanted) {
     }
     if (/^(Fall|Spring|Summer)\s+\d{4}$/.test(l)) start = i + 1;
   });
-  if (!courses.length) throw new Error('no course cards');
+  if (!courses.length) {
+    await dump(page, 'results');
+    throw new Error('no course cards');
+  }
 
   let marksOk = true, annOk = true, asgOk = true;
   for (const c of courses) {
     if (wanted.length && !wanted.some((w) => `${c.name} ${c.code}`.toLowerCase().includes(w.toLowerCase()))) continue;
     const subject = `${c.name} (${c.code})`;
     try {
-      await openMenu(page, 'Results & Exams');
-      await vis(page, c.code).click({ timeout: 8000 });
-      await settle(page);
+      await openCourse(page, c.code);
 
       try {
         await tab(page, 'Grade Book');
@@ -206,14 +225,14 @@ async function scrapeCourses(page, wanted) {
           const label = cells[0].replace(/\s*\d+(\.\d+)?\s*%\s*$/, '').replace(/\s+/g, ' ').trim();
           add('marks', subject, label, { obtained: cells[cells.length - 1], weight: w ? w[1] : null, cells }, i);
         });
-      } catch (e) { marksOk = false; notes.push(`marks ${c.code}: ${e.message}`); }
+      } catch (e) { marksOk = false; notes.push(`marks ${c.code}: ${String(e.message).slice(0, 150)}`); }
 
       try {
         await tab(page, 'Announcement/News');
         (await contentLines(page, 'Attendance')).forEach((l, i) => {
           if (l.length > 3) add('announcement', subject, l, { text: l }, i);
         });
-      } catch (e) { annOk = false; notes.push(`ann ${c.code}: ${e.message}`); }
+      } catch (e) { annOk = false; notes.push(`ann ${c.code}: ${String(e.message).slice(0, 150)}`); }
 
       try {
         for (const t of ['Assessments', 'Submission']) {
@@ -222,10 +241,12 @@ async function scrapeCourses(page, wanted) {
             if (l.length > 3) add('assignment', subject, `${t}: ${l}`, { tab: t, text: l }, i);
           });
         }
-      } catch (e) { asgOk = false; notes.push(`asg ${c.code}: ${e.message}`); }
+      } catch (e) { asgOk = false; notes.push(`asg ${c.code}: ${String(e.message).slice(0, 150)}`); }
     } catch (e) {
+      if (e instanceof StopError) throw e;
       marksOk = annOk = asgOk = false;
-      notes.push(`course ${c.code}: ${e.message}`);
+      await dump(page, `course ${c.code}`);
+      notes.push(`course ${c.code}: ${String(e.message).slice(0, 150)}`);
     }
   }
   if (marksOk) okKinds.add('marks');
@@ -260,7 +281,10 @@ try {
       notes.push(`${kind}: ${String(e.message).slice(0, 200)}`);
     }
   }
-  await scrapeCourses(page, cfg.subjects || []).catch((e) => notes.push(`courses: ${String(e.message).slice(0, 200)}`));
+  await scrapeCourses(page, cfg.subjects || []).catch((e) => {
+    if (e instanceof StopError) throw e;
+    notes.push(`courses: ${String(e.message).slice(0, 200)}`);
+  });
   if (!okKinds.size) status = 'layout_changed';
 } catch (e) {
   status = e.status || 'error';
