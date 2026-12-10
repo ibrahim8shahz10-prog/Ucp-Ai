@@ -7,6 +7,7 @@ const records = [];
 const seen = new Map();
 const okKinds = new Set();
 const notes = [];
+let dumped = false;
 
 class StopError extends Error {
   constructor(status, msg) { super(msg || status); this.status = status; }
@@ -40,6 +41,7 @@ const settle = async (page, ms = 1200) => {
   await page.waitForLoadState('networkidle').catch(() => {});
   await page.waitForTimeout(ms);
 };
+const vis = (page, text) => page.locator(`text="${text}" >> visible=true`).first();
 
 async function guard(page) {
   const t = (await bodyText(page).catch(() => '')).toLowerCase();
@@ -72,19 +74,50 @@ async function login(page) {
   if (/\/web\/login/.test(page.url())) throw new StopError('auth_failed', 'still on login page');
 }
 
+async function dumpLinks(page, label) {
+  if (dumped) return;
+  dumped = true;
+  try {
+    const l = await page.evaluate(() =>
+      [...document.querySelectorAll('a[href],button')]
+        .map((e) => `${(e.innerText || e.getAttribute('aria-label') || '').trim().slice(0, 30)}>${(e.getAttribute('href') || e.className || '').toString().slice(0, 50)}`)
+        .filter((s) => s.length > 3).slice(0, 45));
+    notes.push(`MENU "${label}" not found at ${page.url()} :: ${l.join(' ; ')}`);
+  } catch {}
+}
+
 async function openMenu(page, label) {
-  await page.getByText(label, { exact: true }).first().click();
+  if (!(await vis(page, label).isVisible().catch(() => false))) {
+    const burgers = [
+      '.o_menu_toggle', 'button[aria-label*="menu" i]', '.o_main_navbar button',
+      'header button', 'nav button', '.fa-bars', 'button:has(svg)',
+    ];
+    for (const sel of burgers) {
+      const b = page.locator(`${sel} >> visible=true`).first();
+      if (await b.count().catch(() => 0)) {
+        await b.click({ timeout: 3000 }).catch(() => {});
+        await page.waitForTimeout(900);
+        if (await vis(page, label).isVisible().catch(() => false)) break;
+      }
+    }
+  }
+  try {
+    await vis(page, label).click({ timeout: 8000 });
+  } catch (e) {
+    await dumpLinks(page, label);
+    throw e;
+  }
   await settle(page, 1800);
 }
 
 async function tab(page, label) {
-  await page.getByRole('button', { name: label }).or(page.getByText(label, { exact: true })).first().click();
+  await page.getByRole('button', { name: label }).or(vis(page, label)).first().click({ timeout: 8000 });
   await settle(page);
 }
 
 async function contentLines(page, afterLabel) {
   const lines = (await bodyText(page)).split('\n').map((s) => s.trim()).filter(Boolean);
-  let idx = afterLabel ? lines.lastIndexOf(afterLabel) : -1;
+  const idx = afterLabel ? lines.lastIndexOf(afterLabel) : -1;
   return lines.slice(idx + 1, idx + 201);
 }
 
@@ -152,10 +185,9 @@ async function scrapeCourses(page, wanted) {
     const subject = `${c.name} (${c.code})`;
     try {
       await openMenu(page, 'Results & Exams');
-      await page.getByText(c.code, { exact: true }).first().click();
+      await vis(page, c.code).click({ timeout: 8000 });
       await settle(page);
 
-      // Grade book
       try {
         await tab(page, 'Grade Book');
         const rows = page.locator('table tbody tr');
@@ -176,7 +208,6 @@ async function scrapeCourses(page, wanted) {
         });
       } catch (e) { marksOk = false; notes.push(`marks ${c.code}: ${e.message}`); }
 
-      // Announcements
       try {
         await tab(page, 'Announcement/News');
         (await contentLines(page, 'Attendance')).forEach((l, i) => {
@@ -184,7 +215,6 @@ async function scrapeCourses(page, wanted) {
         });
       } catch (e) { annOk = false; notes.push(`ann ${c.code}: ${e.message}`); }
 
-      // Assessments + Submission (assignments)
       try {
         for (const t of ['Assessments', 'Submission']) {
           await tab(page, t);
@@ -208,8 +238,12 @@ const cfg = await api('/api/scraper/config?force=1');
 if (cfg.paused) { console.log('Monitoring paused'); process.exit(0); }
 
 const browser = await chromium.launch();
-const page = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
-page.setDefaultTimeout(30000);
+const ctx = await browser.newContext({
+  viewport: { width: 412, height: 915 },
+  userAgent: 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
+});
+const page = await ctx.newPage();
+page.setDefaultTimeout(15000);
 
 let status = 'ok', details = '';
 try {
@@ -223,11 +257,11 @@ try {
     try { await fn(); okKinds.add(kind); }
     catch (e) {
       if (e instanceof StopError) throw e;
-      notes.push(`${kind}: ${e.message}`);
+      notes.push(`${kind}: ${String(e.message).slice(0, 200)}`);
     }
   }
-  await scrapeCourses(page, cfg.subjects || []).catch((e) => notes.push(`courses: ${e.message}`));
-  if (!okKinds.size) { status = 'layout_changed'; }
+  await scrapeCourses(page, cfg.subjects || []).catch((e) => notes.push(`courses: ${String(e.message).slice(0, 200)}`));
+  if (!okKinds.size) status = 'layout_changed';
 } catch (e) {
   status = e.status || 'error';
   details = String(e.message).slice(0, 600);
@@ -235,12 +269,11 @@ try {
   await browser.close();
 }
 
-// flag duplicate labels as ordering-uncertain
 const counts = new Map();
 records.forEach((r) => counts.set(r._base, (counts.get(r._base) || 0) + 1));
 records.forEach((r) => { r.ordering_uncertain = counts.get(r._base) > 1; delete r._base; });
 
-details = [details, ...notes].filter(Boolean).join(' | ').slice(0, 1500);
+details = [details, ...notes].filter(Boolean).join(' | ').slice(0, 3500);
 const send = status === 'ok' || status === 'layout_changed';
 await api('/api/scraper/ingest', {
   user_id: USER_ID, status, details,
