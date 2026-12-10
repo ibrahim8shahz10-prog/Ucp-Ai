@@ -19,8 +19,8 @@ h1{font-size:20px;margin:16px 14px 8px}h2{font-size:13px;letter-spacing:.06em;te
 .pill{font-size:12px;padding:2px 8px;border-radius:10px;background:var(--line)}
 .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#0e1626;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-nav button{flex:1;background:none;border:0;color:var(--mut);padding:10px 0;font-size:11px}
-nav button.on{color:var(--ac)}nav span{display:block;font-size:19px}
+nav button{flex:1;min-width:0;background:none;border:0;color:var(--mut);padding:9px 0;font-size:10px}
+nav button.on{color:var(--ac)}nav span{display:block;font-size:18px}
 button.b,input,select{font:inherit;border-radius:10px;border:1px solid var(--line);background:#0e1626;color:var(--tx);padding:10px 12px}
 button.b{background:var(--ac);border:0;font-weight:600}button.g{background:#0e1626;border:1px solid var(--line);color:var(--tx)}
 input[type=checkbox]{width:20px;height:20px;padding:0}
@@ -36,16 +36,16 @@ details summary{cursor:pointer;color:var(--ac);font-size:13px;margin-top:8px}
 <div id="app"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
-const SB_URL = 'https://divftzkgtlydfjlnkrit.supabase.co';
-const SB_KEY = 'sb_publishable_uH-OqMebqv5rfpcmRaciWw_xXwVdeLI';
-const VAPID = 'BJTZy0g3TW_SlL106SppsDuxRokb4x6fx_JjvUEKLrczhr_4uhoYIH0sJPSkg1x2jfsIYK4zmD-WHd-KVXv9MPc';
+const SB_URL = 'https://YOUR-PROJECT.supabase.co';
+const SB_KEY = 'YOUR_ANON_PUBLIC_KEY';
+const VAPID = 'YOUR_VAPID_PUBLIC';
 
 const sb = supabase.createClient(SB_URL, SB_KEY);
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const S = { tab: 'home', user: null, settings: null, records: [], changes: [], notes: [], run: null, hist: [] };
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const TABS = [['home', '🏠', 'Home'], ['att', '✅', 'Attend'], ['marks', '📝', 'Marks'], ['tt', '🗓️', 'Classes'], ['alerts', '🔔', 'Alerts'], ['set', '⚙️', 'Settings']];
+const TABS = [['home', '🏠', 'Home'], ['att', '✅', 'Attend'], ['marks', '📝', 'Marks'], ['tt', '🗓️', 'Classes'], ['chat', '💬', 'Chat'], ['alerts', '🔔', 'Alerts'], ['set', '⚙️', 'Settings']];
 
 const tz = () => S.settings?.timezone || 'Asia/Karachi';
 const fmt = (d) => d ? new Date(d).toLocaleString('en-GB', { timeZone: tz(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
@@ -118,12 +118,12 @@ function vMarks() {
 function vTT() {
   const today = new Date().toLocaleDateString('en-US', { weekday: 'long', timeZone: tz() });
   const t = S.records.filter((r) => r.kind === 'timetable');
-  return `<h1>Timetable</h1>` + DAYS.map((d) => {
+  return `<h1>Timetable</h1>` + (DAYS.map((d) => {
     const rows = t.filter((r) => r.value.day === d).sort((a, b) => a.value.start.localeCompare(b.value.start));
     if (!rows.length) return '';
     return `<h2>${d}${d === today ? ' · today' : ''}</h2>` + rows.map((x) => `<div class="card ${d === today ? 'today' : ''}"><div class="row"><b>${esc(x.subject)}</b><span class="pill">${x.value.start}–${x.value.end}</span></div>
     <div class="sm mut">${esc((x.value.lines || []).filter((l) => l !== x.subject).join(' · '))}${x.value.makeup ? ' <span class="warn">· Makeup</span>' : ''}</div></div>`).join('');
-  }).join('') || '<div class="card mut">No timetable yet.</div>';
+  }).join('') || '<div class="card mut">No timetable yet.</div>');
 }
 
 function cardChange(c) {
@@ -146,7 +146,7 @@ function vAlerts() {
 function vSet() {
   const s = S.settings || {};
   const nt = s.notify_types || {};
-  const opts = [[60, 'Every hour'], [120, 'Every 2 hours'], [240, 'Every 4 hours'], [360, 'Every 6 hours'], [720, 'Every 12 hours'], [1440, 'Daily']];
+  const opts = [[60, 'Every hour'], [120, 'Every 2 hours'], [180, 'Every 3 hours'], [240, 'Every 4 hours'], [360, 'Every 6 hours'], [720, 'Every 12 hours'], [1440, 'Daily']];
   const names = { marks: 'Marks', attendance: 'Attendance', timetable: 'Timetable', assignment: 'Assignments', announcement: 'Announcements', email: 'Emails' };
   return `<h1>Settings</h1>
   <div class="card">
@@ -185,6 +185,8 @@ async function enablePush() {
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) return alert('Push is not supported in this browser. Try Chrome on Android.');
     const reg = await navigator.serviceWorker.register('sw.js');
     if ((await Notification.requestPermission()) !== 'granted') return alert('Permission was not granted.');
+    const old = await reg.pushManager.getSubscription();
+    if (old) await old.unsubscribe();
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64(VAPID) });
     const j = sub.toJSON();
     const { error } = await sb.from('push_subscriptions').upsert({ user_id: S.user.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }, { onConflict: 'endpoint' });
@@ -197,7 +199,7 @@ async function login() {
   const { error } = await sb.auth.signInWithPassword({ email: $('#em').value.trim(), password: $('#pw').value });
   if (error) $('#err').textContent = error.message; else start();
 }
-function go(t) { S.tab = t; render(); window.scrollTo(0, 0); }
+function go(t) { if (t === 'chat') { location.href = 'chat.html'; return; } S.tab = t; render(); window.scrollTo(0, 0); }
 async function refresh() { await load(); render(); }
 
 // ---------- render ----------
