@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<title>UCP AI</title>
+<style>
+:root{--bg:#0b1220;--card:#131c2e;--line:#22304a;--tx:#e6ecf7;--mut:#8b9bb8;--ac:#4f8cff;--ok:#33c27f;--warn:#f0b429;--bad:#ef5b5b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,sans-serif;padding-top:env(safe-area-inset-top);padding-bottom:calc(68px + env(safe-area-inset-bottom))}
+h1{font-size:20px;margin:16px 14px 8px}h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:18px 14px 6px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:8px 12px;padding:12px 14px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.mut{color:var(--mut)}.sm{font-size:13px;margin-top:4px}
+.bar{height:7px;background:var(--line);border-radius:5px;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%}
+.pill{font-size:12px;padding:2px 8px;border-radius:10px;background:var(--line)}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#0e1626;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;border:0;color:var(--mut);padding:10px 0;font-size:11px}
+nav button.on{color:var(--ac)}nav span{display:block;font-size:19px}
+button.b,input,select{font:inherit;border-radius:10px;border:1px solid var(--line);background:#0e1626;color:var(--tx);padding:10px 12px}
+button.b{background:var(--ac);border:0;font-weight:600}button.g{background:#0e1626;border:1px solid var(--line);color:var(--tx)}
+input[type=checkbox]{width:20px;height:20px;padding:0}
+label.t{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+label.t:last-child{border:0}
+.f{display:flex;flex-direction:column;gap:6px;margin:10px 0}
+details summary{cursor:pointer;color:var(--ac);font-size:13px;margin-top:8px}
+.today{border-color:var(--ac)}.unread{border-left:3px solid var(--ac)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ac);margin-right:6px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+const SB_URL = 'https://divftzkgtlydfjlnkrit.supabase.co';
+const SB_KEY = 'sb_publishable_uH-OqMebqv5rfpcmRaciWw_xXwVdeLI';
+const VAPID = 'BJTZy0g3TW_SlL106SppsDuxRokb4x6fx_JjvUEKLrczhr_4uhoYIH0sJPSkg1x2jfsIYK4zmD-WHd-KVXv9MPc';
+
+const sb = supabase.createClient(SB_URL, SB_KEY);
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const S = { tab: 'home', user: null, settings: null, records: [], changes: [], notes: [], run: null, hist: [] };
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const TABS = [['home', '🏠', 'Home'], ['att', '✅', 'Attend'], ['marks', '📝', 'Marks'], ['tt', '🗓️', 'Classes'], ['alerts', '🔔', 'Alerts'], ['set', '⚙️', 'Settings']];
+
+const tz = () => S.settings?.timezone || 'Asia/Karachi';
+const fmt = (d) => d ? new Date(d).toLocaleString('en-GB', { timeZone: tz(), day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+const ago = (d) => { const m = Math.round((Date.now() - new Date(d)) / 60000); return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; };
+const col = (p) => p >= 85 ? 'var(--ok)' : p >= 75 ? 'var(--warn)' : 'var(--bad)';
+
+// ---------- data ----------
+async function load() {
+  const [rec, chg, nts, set, run, hist] = await Promise.all([
+    sb.from('records').select('*').eq('removed', false),
+    sb.from('changes').select('*').order('detected_at', { ascending: false }).limit(100),
+    sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(60),
+    sb.from('settings').select('*').maybeSingle(),
+    sb.from('monitor_runs').select('*').eq('source', 'horizon').order('started_at', { ascending: false }).limit(1),
+    sb.from('observations').select('subject,label,value,observed_at').eq('kind', 'marks').order('observed_at', { ascending: false }).limit(500),
+  ]);
+  S.records = rec.data || []; S.changes = chg.data || []; S.notes = nts.data || [];
+  S.settings = set.data; S.run = (run.data || [])[0] || null; S.hist = hist.data || [];
+}
+
+// ---------- views ----------
+function vHome() {
+  const att = S.records.filter((r) => r.kind === 'attendance');
+  const low = att.filter((r) => r.value.percent < 85).sort((a, b) => a.value.percent - b.value.percent);
+  const today = new Date().toLocaleDateString('en-US', { weekday: 'long', timeZone: tz() });
+  const cls = S.records.filter((r) => r.kind === 'timetable' && r.value.day === today).sort((a, b) => a.value.start.localeCompare(b.value.start));
+  const r = S.run;
+  const st = !r ? '<span class="mut">No checks yet</span>'
+    : r.status === 'ok' ? `<span class="ok">● Monitoring OK</span> <span class="mut">· ${ago(r.started_at)}</span>`
+    : `<span class="bad">● ${esc(r.status)}</span> <span class="mut">· ${ago(r.started_at)}</span>`;
+  const unread = S.notes.filter((n) => !n.read).length;
+  return `<h1>UCP AI</h1>
+  <div class="card"><div class="row"><div>${st}</div>${S.settings?.monitoring_paused ? '<span class="pill warn">Paused</span>' : ''}</div>
+  ${r && r.status !== 'ok' && r.status !== 'layout_changed' ? `<div class="sm bad">Monitoring stopped. Refresh the Horizon session cookie, then re-run the workflow.</div>` : ''}
+  <div class="sm mut">${unread} unread alert${unread === 1 ? '' : 's'}</div></div>
+  <h2>Attendance needing attention</h2>
+  ${low.length ? low.map((x) => `<div class="card"><div class="row"><span>${esc(x.subject)}</span><b style="color:${col(x.value.percent)}">${x.value.percent}%</b></div></div>`).join('') : '<div class="card ok">All subjects are 85% or above ✓</div>'}
+  <h2>Today · ${today}</h2>
+  ${cls.length ? cls.map((x) => `<div class="card"><div class="row"><b>${esc(x.subject)}</b><span class="pill">${x.value.start}–${x.value.end}</span></div><div class="sm mut">${esc((x.value.lines || []).slice(-1)[0] || '')}${x.value.makeup ? ' · <span class="warn">Makeup class</span>' : ''}</div></div>`).join('') : '<div class="card mut">No classes today.</div>'}
+  <h2>Recent changes</h2>
+  ${S.changes.slice(0, 5).map(cardChange).join('') || '<div class="card mut">No changes detected yet. The first sync is the baseline.</div>'}`;
+}
+
+function vAtt() {
+  const att = S.records.filter((r) => r.kind === 'attendance').sort((a, b) => a.value.percent - b.value.percent);
+  return `<h1>Attendance</h1>` + (att.map((x) => `<div class="card"><div class="row"><span>${esc(x.subject)}</span><b style="color:${col(x.value.percent)}">${x.value.percent}%</b></div>
+  <div class="bar"><i style="width:${Math.min(100, x.value.percent)}%;background:${col(x.value.percent)}"></i></div>
+  <div class="sm mut">Last changed ${fmt(x.last_changed)}</div></div>`).join('') || '<div class="card mut">No attendance data yet.</div>');
+}
+
+function history(subj) {
+  const rows = S.hist.filter((h) => h.subject === subj).slice().reverse();
+  const by = {};
+  rows.forEach((h) => { const a = (by[h.label] ||= []); const v = h.value.obtained; if (!a.length || a[a.length - 1].v !== v) a.push({ v, t: h.observed_at }); });
+  const out = Object.entries(by).filter(([, a]) => a.length > 1).map(([l, a]) =>
+    `<div class="sm"><b>${esc(l)}</b>: ${a.map((x) => esc(x.v)).join(' → ')} <span class="mut">(seen ${fmt(a[0].t)} → ${fmt(a[a.length - 1].t)})</span></div>`).join('');
+  return out || '<div class="sm mut">No changes recorded yet.</div>';
+}
+
+function vMarks() {
+  const m = S.records.filter((r) => r.kind === 'marks');
+  const subs = [...new Set(m.map((r) => r.subject))].sort();
+  return `<h1>Marks</h1>` + (subs.map((s) => {
+    const rows = m.filter((r) => r.subject === s).sort((a, b) => (a.seq_on_page ?? 0) - (b.seq_on_page ?? 0));
+    return `<div class="card"><b>${esc(s)}</b>${rows.map((r) => `<div class="row sm"><span>${esc(r.label)}${r.value.weight ? ` <span class="mut">(${esc(r.value.weight)}%)</span>` : ''}</span><b>${esc(r.value.obtained)}</b></div>`).join('')}
+    <details><summary>History</summary>${history(s)}<div class="sm mut">Order is as observed on Horizon; duplicate labels (e.g. “Mid”) may be ambiguous.</div></details></div>`;
+  }).join('') || '<div class="card mut">No marks saved yet.</div>');
+}
+
+function vTT() {
+  const today = new Date().toLocaleDateString('en-US', { weekday: 'long', timeZone: tz() });
+  const t = S.records.filter((r) => r.kind === 'timetable');
+  return `<h1>Timetable</h1>` + DAYS.map((d) => {
+    const rows = t.filter((r) => r.value.day === d).sort((a, b) => a.value.start.localeCompare(b.value.start));
+    if (!rows.length) return '';
+    return `<h2>${d}${d === today ? ' · today' : ''}</h2>` + rows.map((x) => `<div class="card ${d === today ? 'today' : ''}"><div class="row"><b>${esc(x.subject)}</b><span class="pill">${x.value.start}–${x.value.end}</span></div>
+    <div class="sm mut">${esc((x.value.lines || []).filter((l) => l !== x.subject).join(' · '))}${x.value.makeup ? ' <span class="warn">· Makeup</span>' : ''}</div></div>`).join('');
+  }).join('') || '<div class="card mut">No timetable yet.</div>';
+}
+
+function cardChange(c) {
+  const lbl = c.record_key.split('|')[2] || '';
+  const nv = c.new_value || {}, ov = c.old_value || {};
+  let txt = '';
+  if (c.kind === 'marks') txt = `${esc(lbl)}: ${ov.obtained ? esc(ov.obtained) + ' → ' : ''}${esc(nv.obtained ?? 'removed')}`;
+  else if (c.kind === 'attendance') txt = `${ov.percent != null ? ov.percent + '% → ' : ''}${nv.percent ?? '?'}%`;
+  else if (c.kind === 'timetable') txt = `${esc(lbl)}${nv.makeup ? ' (makeup)' : ''}`;
+  else txt = esc((nv.text || ov.text || '').slice(0, 140));
+  return `<div class="card"><div class="row"><b>${esc(c.kind)} · ${esc(c.change_type)}</b><span class="mut sm">${fmt(c.detected_at)}</span></div><div class="sm">${esc(c.subject || '')}</div><div class="sm">${txt}</div></div>`;
+}
+
+function vAlerts() {
+  return `<h1>Alerts</h1><div class="card row"><button class="b" onclick="enablePush()">Enable phone alerts</button><button class="g b" onclick="markAll()">Mark all read</button></div>` +
+    (S.notes.map((n) => `<div class="card ${n.read ? '' : 'unread'}" onclick="markRead('${n.id}')"><div class="row"><b>${n.read ? '' : '<span class="dot"></span>'}${esc(n.title)}</b><span class="mut sm">${fmt(n.created_at)}</span></div><div class="sm">${esc(n.body)}</div></div>`).join('') || '<div class="card mut">No alerts yet.</div>') +
+    `<h2>Change log</h2>` + (S.changes.map(cardChange).join('') || '<div class="card mut">Nothing yet.</div>');
+}
+
+function vSet() {
+  const s = S.settings || {};
+  const nt = s.notify_types || {};
+  const opts = [[60, 'Every hour'], [120, 'Every 2 hours'], [240, 'Every 4 hours'], [360, 'Every 6 hours'], [720, 'Every 12 hours'], [1440, 'Daily']];
+  const names = { marks: 'Marks', attendance: 'Attendance', timetable: 'Timetable', assignment: 'Assignments', announcement: 'Announcements', email: 'Emails' };
+  return `<h1>Settings</h1>
+  <div class="card">
+   <label class="t"><span>Pause monitoring</span><input type="checkbox" id="s_pause" ${s.monitoring_paused ? 'checked' : ''}></label>
+   <div class="f"><span class="mut sm">Check frequency</span><select id="s_int">${opts.map(([v, l]) => `<option value="${v}" ${s.interval_minutes == v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+   <div class="f"><span class="mut sm">Time zone</span><input id="s_tz" value="${esc(s.timezone || 'Asia/Karachi')}"></div>
+   <div class="f"><span class="mut sm">Quiet hours (no phone alerts)</span><div class="row"><input type="time" id="s_qs" value="${(s.quiet_start || '23:00').slice(0, 5)}"><input type="time" id="s_qe" value="${(s.quiet_end || '07:00').slice(0, 5)}"></div></div>
+   <label class="t"><span>Daily summary</span><input type="checkbox" id="s_sum" ${s.daily_summary ? 'checked' : ''}></label>
+   <div class="f"><span class="mut sm">Only monitor these subjects (comma separated, empty = all)</span><input id="s_sub" value="${esc((s.monitored_subjects || []).join(', '))}"></div>
+   <div class="f"><span class="mut sm">Keep history (days)</span><input type="number" id="s_ret" value="${s.retention_days || 3650}"></div>
+  </div>
+  <h2>Notify me about</h2><div class="card">${Object.entries(names).map(([k, l]) => `<label class="t"><span>${l}</span><input type="checkbox" id="nt_${k}" ${nt[k] !== false ? 'checked' : ''}></label>`).join('')}</div>
+  <div class="card row"><button class="b" onclick="saveSettings()">Save settings</button><button class="g b" onclick="signOut()">Sign out</button></div>
+  <div class="sm mut" style="margin:6px 14px">Signed in as ${esc(S.user?.email)}</div>`;
+}
+
+// ---------- actions ----------
+async function saveSettings() {
+  const nt = {};
+  ['marks', 'attendance', 'timetable', 'assignment', 'announcement', 'email'].forEach((k) => (nt[k] = $('#nt_' + k).checked));
+  const upd = {
+    monitoring_paused: $('#s_pause').checked, interval_minutes: Math.max(15, +$('#s_int').value),
+    timezone: $('#s_tz').value.trim() || 'Asia/Karachi', quiet_start: $('#s_qs').value || null, quiet_end: $('#s_qe').value || null,
+    daily_summary: $('#s_sum').checked, monitored_subjects: $('#s_sub').value.split(',').map((x) => x.trim()).filter(Boolean),
+    retention_days: +$('#s_ret').value || 3650, notify_types: nt, updated_at: new Date().toISOString(),
+  };
+  const { error } = await sb.from('settings').update(upd).eq('user_id', S.user.id);
+  alert(error ? 'Error: ' + error.message : 'Saved');
+  await load(); render();
+}
+async function markRead(id) { await sb.from('notifications').update({ read: true }).eq('id', id); await load(); render(); }
+async function markAll() { await sb.from('notifications').update({ read: true }).eq('user_id', S.user.id).eq('read', false); await load(); render(); }
+const urlB64 = (s) => { s = s.replace(/-/g, '+').replace(/_/g, '/'); return Uint8Array.from(atob(s + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0)); };
+async function enablePush() {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return alert('Push is not supported in this browser. Try Chrome on Android.');
+    const reg = await navigator.serviceWorker.register('sw.js');
+    if ((await Notification.requestPermission()) !== 'granted') return alert('Permission was not granted.');
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64(VAPID) });
+    const j = sub.toJSON();
+    const { error } = await sb.from('push_subscriptions').upsert({ user_id: S.user.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }, { onConflict: 'endpoint' });
+    alert(error ? 'Error: ' + error.message : 'Phone alerts enabled ✓');
+  } catch (e) { alert('Could not enable: ' + e.message); }
+}
+async function signOut() { await sb.auth.signOut(); S.user = null; render(); }
+async function login() {
+  $('#err').textContent = '';
+  const { error } = await sb.auth.signInWithPassword({ email: $('#em').value.trim(), password: $('#pw').value });
+  if (error) $('#err').textContent = error.message; else start();
+}
+function go(t) { S.tab = t; render(); window.scrollTo(0, 0); }
+async function refresh() { await load(); render(); }
+
+// ---------- render ----------
+function render() {
+  const app = $('#app');
+  if (!S.user) {
+    app.innerHTML = `<h1>UCP AI</h1><div class="card"><div class="f"><input id="em" type="email" placeholder="Email" autocomplete="username"><input id="pw" type="password" placeholder="Password" autocomplete="current-password"><button class="b" onclick="login()">Sign in</button><div id="err" class="bad sm"></div></div></div>`;
+    return;
+  }
+  const v = { home: vHome, att: vAtt, marks: vMarks, tt: vTT, alerts: vAlerts, set: vSet }[S.tab]();
+  const unread = S.notes.filter((n) => !n.read).length;
+  app.innerHTML = v + `<nav>${TABS.map(([k, i, l]) => `<button class="${S.tab === k ? 'on' : ''}" onclick="go('${k}')"><span>${i}</span>${l}${k === 'alerts' && unread ? ' (' + unread + ')' : ''}</button>`).join('')}</nav>`;
+}
+async function start() {
+  const { data } = await sb.auth.getSession();
+  S.user = data.session?.user || null;
+  if (S.user) await load();
+  render();
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user) refresh(); });
+start();
+</script>
+</body>
+</html>
