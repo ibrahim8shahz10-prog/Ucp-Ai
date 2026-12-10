@@ -26,8 +26,7 @@ jobs:
       - if: steps.cfg.outputs.due == 'true'
         run: node scrape.mjs
         env:
-          HORIZON_EMAIL: ${{ secrets.HORIZON_EMAIL }}
-          HORIZON_PASSWORD: ${{ secrets.HORIZON_PASSWORD }}
+          HORIZON_SESSION: ${{ secrets.HORIZON_SESSION }}
           INGEST_URL: ${{ secrets.INGEST_URL }}
           INGEST_TOKEN: ${{ secrets.INGEST_TOKEN }}
           USER_ID: ${{ secrets.USER_ID }}
