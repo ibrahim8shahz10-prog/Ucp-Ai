@@ -1,7 +1,7 @@
 import { chromium } from 'playwright';
 import crypto from 'node:crypto';
 
-const { HORIZON_EMAIL, HORIZON_PASSWORD, INGEST_URL, INGEST_TOKEN, USER_ID } = process.env;
+const { HORIZON_SESSION, INGEST_URL, INGEST_TOKEN, USER_ID } = process.env;
 const BASE = 'https://horizon.ucp.edu.pk';
 const records = [];
 const seen = new Map();
@@ -43,35 +43,32 @@ const settle = async (page, ms = 1200) => {
 };
 const vis = (page, text) => page.locator(`text="${text}" >> visible=true`).first();
 
-async function guard(page) {
-  const t = (await bodyText(page).catch(() => '')).toLowerCase();
-  if (/captcha|verify you are human|not a robot/.test(t)) throw new StopError('captcha');
-  if (/enter code|approve sign in|verify your identity|check your phone|authenticator app/.test(t))
-    throw new StopError('mfa_challenge');
-  if (/password is incorrect|account or password is incorrect|account has been locked|doesn't exist/.test(t))
-    throw new StopError('auth_failed', 'Microsoft rejected the credentials');
+// ---------- Session (cookie) ----------
+function parseCookies(raw) {
+  const s = (raw || '').trim();
+  if (!s) throw new StopError('auth_failed', 'HORIZON_SESSION secret is empty');
+  let list;
+  if (s.startsWith('[')) {
+    list = JSON.parse(s)
+      .filter((c) => !c.domain || /horizon\.ucp\.edu\.pk$/.test(c.domain.replace(/^\./, '')))
+      .map((c) => ({
+        name: c.name, value: c.value,
+        domain: c.domain || 'horizon.ucp.edu.pk', path: c.path || '/',
+        secure: c.secure !== false, httpOnly: !!c.httpOnly,
+      }));
+  } else {
+    list = [{ name: 'session_id', value: s.replace(/^session_id=/, ''), domain: 'horizon.ucp.edu.pk', path: '/', secure: true, httpOnly: true }];
+  }
+  if (!list.length) throw new StopError('auth_failed', 'no Horizon cookies found in HORIZON_SESSION');
+  return list;
 }
 
-async function login(page) {
-  await page.goto(BASE + '/web/login', { waitUntil: 'domcontentloaded' });
-  await page.getByText(/microsoft/i).first().click();
-  await page.waitForURL(/login\.microsoftonline\.com|login\.live\.com/, { timeout: 30000 });
-  await page.locator('input[name="loginfmt"]').fill(HORIZON_EMAIL);
-  await page.locator('#idSIButton9').click();
-  await page.waitForTimeout(2500);
-  await guard(page);
-  const pw = page.locator('input[name="passwd"]');
-  await pw.waitFor({ state: 'visible', timeout: 20000 });
-  await pw.fill(HORIZON_PASSWORD);
-  await page.locator('#idSIButton9').click();
-  await page.waitForTimeout(3000);
-  await guard(page);
-  if (await page.locator('#idBtn_Back').isVisible().catch(() => false)) {
-    await page.locator('#idBtn_Back').click(); // "Stay signed in?" -> No
-  }
-  await page.waitForURL(/horizon\.ucp\.edu\.pk/, { timeout: 45000 });
+async function openWithSession(ctx, page) {
+  await ctx.addCookies(parseCookies(HORIZON_SESSION));
+  await page.goto(BASE + '/student/dashboard', { waitUntil: 'domcontentloaded' });
   await settle(page, 2000);
-  if (/\/web\/login/.test(page.url())) throw new StopError('auth_failed', 'still on login page');
+  if (/\/web\/login|login\.microsoftonline\.com|login\.live\.com/.test(page.url()))
+    throw new StopError('auth_failed', 'Horizon session expired: export a fresh HORIZON_SESSION cookie');
 }
 
 // Debug helper: records the page URL, first text and links (max 4 times per run)
@@ -268,7 +265,7 @@ page.setDefaultTimeout(15000);
 
 let status = 'ok', details = '';
 try {
-  await login(page);
+  await openWithSession(ctx, page);
   const steps = [
     ['attendance', () => scrapeAttendance(page)],
     ['timetable', () => scrapeTimetable(page)],
