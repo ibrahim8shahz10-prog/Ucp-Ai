@@ -7,7 +7,7 @@ concurrency: horizon
 jobs:
   scrape:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     env:
       FORCE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
     steps:
