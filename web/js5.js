@@ -5,12 +5,32 @@ function setDay(d) { S.day = d; render(); }
 function setFs(i) { S.fs = i === '' ? '' : S._fsubs[i]; render(); }
 function openCourse(i) { S.course = i; render(); window.scrollTo(0, 0); }
 function renderKeep(id) { render(); const el = document.getElementById(id); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }
+async function call(path, body, fmt) { try { const j = await api(path, body); alert(fmt(j)); } catch (e) { alert('Error: ' + e.message); } }
+const sendOne = (el) => call('/api/send-files', { key: el.dataset.k }, (j) => j.result);
+const sendSubject = (i) => call('/api/send-files', { subject: S.cl[i] }, (j) => j.result);
+const sendFiltered = () => call('/api/send-files', { subject: S.fs, match: S.q }, (j) => j.result);
+const checkNow = () => call('/api/check-now', {}, (j) => j.result);
+const testAlert = () => call('/api/test-alert', {}, (j) => `Link: ${j.state}\nSend: ${j.send}\nDelivery: ${j.delivery}\n\nauthorized = good. yellowCard / notAuthorized / sleepMode = fix the GREEN-API link first.`);
+const waStatus = () => call('/api/wa-status', {}, (j) => `WhatsApp link state: ${j.state}`);
+async function setTotal(el) {
+  const t = parseFloat(el.value), row = { user_id: S.user.id, subject: el.dataset.s, label: el.dataset.l.toLowerCase() };
+  const { error } = t > 0 ? await sb.from('mark_totals').upsert({ ...row, total: t }) : await sb.from('mark_totals').delete().match(row);
+  if (error) return alert('Error: ' + error.message);
+  await load(); render();
+}
+const NT_KEYS = ['marks', 'announcement', 'material', 'timetable', 'attendance', 'assignment', 'fees', 'exams', 'courses', 'portal'];
+const PRESETS = { ann: ['announcement'], marks: ['marks'], ma: ['marks', 'announcement'], all: ['marks', 'announcement', 'material', 'timetable', 'attendance', 'assignment', 'fees', 'exams', 'courses'] };
+async function preset(k) {
+  const nt = {}; NT_KEYS.forEach((x) => (nt[x] = PRESETS[k].includes(x)));
+  const { error } = await sb.from('settings').update({ notify_types: nt, whatsapp_enabled: true, alert_subjects: [], alert_change_types: ['new', 'changed', 'removed'] }).eq('user_id', S.user.id);
+  alert(error ? 'Error: ' + error.message : 'Applied');
+  await load(); render();
+}
 async function saveSettings() {
-  const nt = {};
-  ['marks', 'announcement', 'material', 'timetable', 'attendance', 'assignment', 'fees', 'exams', 'courses', 'portal'].forEach((k) => (nt[k] = $('#nt_' + k).checked));
+  const nt = {}; NT_KEYS.forEach((k) => (nt[k] = $('#nt_' + k).checked));
   const subs = [...new Set(by('attendance').map((r) => r.subject))].sort();
   const upd = {
-    monitoring_paused: $('#s_pause').checked, interval_minutes: Math.max(15, +$('#s_int').value), timezone: $('#s_tz').value.trim() || 'Asia/Karachi',
+    monitoring_paused: $('#s_pause').checked, interval_minutes: Math.max(10, +$('#s_int').value), timezone: $('#s_tz').value.trim() || 'Asia/Karachi',
     whatsapp_enabled: $('#s_wa').checked, quiet_start: $('#s_qon').checked ? $('#s_qs').value : null, quiet_end: $('#s_qon').checked ? $('#s_qe').value : null,
     notify_types: nt, alert_subjects: subs.filter((_, i) => $('#as_' + i)?.checked), alert_change_types: ['new', 'changed', 'removed'].filter((k) => $('#ct_' + k).checked), updated_at: new Date().toISOString(),
   };
@@ -18,24 +38,15 @@ async function saveSettings() {
   alert(error ? 'Error: ' + error.message : 'Saved');
   await load(); render();
 }
-async function testAlert() {
-  const { data } = await sb.auth.getSession();
-  try {
-    const r = await fetch(API + '/api/test-alert', { method: 'POST', headers: { authorization: 'Bearer ' + data.session.access_token } });
-    const j = await r.json(); alert(j.error ? 'Error: ' + j.error : `WhatsApp: ${j.whatsapp}\nTelegram: ${j.telegram}`);
-  } catch (e) { alert('Network error: ' + e.message); }
-}
 function submitChat(e) { e.preventDefault(); const i = $('#cq'); const t = i.value; i.value = ''; sendChat(t); return false; }
 async function sendChat(text) {
   text = (text || '').trim(); if (!text || S.busy) return;
-  const { data } = await sb.auth.getSession();
   S.chat.push({ role: 'user', content: text }); S.busy = true; S.chat.push({ role: 'assistant', content: '…' }); render();
   try {
-    const r = await fetch(API + '/api/chat', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + data.session.access_token }, body: JSON.stringify({ messages: S.chat.slice(0, -1).slice(-12) }) });
-    const j = await r.json();
-    S.chat[S.chat.length - 1] = { role: 'assistant', content: r.ok ? j.reply : 'Error: ' + (j.error || r.status) };
-    if (r.ok && /Settings updated/.test(j.reply)) await load();
-  } catch (e) { S.chat[S.chat.length - 1] = { role: 'assistant', content: 'Network error: ' + e.message }; }
+    const j = await api('/api/chat', { messages: S.chat.slice(0, -1).slice(-6) });
+    S.chat[S.chat.length - 1] = { role: 'assistant', content: j.reply };
+    if (/Updated:|is now out of/.test(j.reply)) await load();
+  } catch (e) { S.chat[S.chat.length - 1] = { role: 'assistant', content: 'Error: ' + e.message }; }
   S.busy = false; render(); window.scrollTo(0, document.body.scrollHeight);
 }
 async function signOut() { await sb.auth.signOut(); S.user = null; render(); }
@@ -47,7 +58,7 @@ async function login() {
 function render() {
   const app = $('#app');
   if (!S.user) { app.innerHTML = `<div class="top"><h1>UCP AI</h1><p>Your private university assistant</p></div><div class="card"><div class="f"><input id="em" type="email" placeholder="Email" autocomplete="username"></div><div class="f"><input id="pw" type="password" placeholder="Password" autocomplete="current-password"></div><button class="btn" onclick="login()">Sign in</button><div id="err" class="bad sm" style="margin-top:8px"></div></div>`; return; }
-  const titles = { home: ['UCP AI', 'Everything from Horizon, in one place'], study: ['Study', 'Courses, marks, files and notices'], tt: ['Timetable', 'Updates automatically'], chat: ['Assistant', 'Search anything in your courses'], more: ['More', 'Activity, exams, fees and settings'] };
+  const titles = { home: ['UCP AI', 'Everything from Horizon, in one place'], study: ['Study', 'Courses, marks, files and notices'], tt: ['Timetable', 'Updates automatically'], chat: ['Assistant', 'Ask, search, send files'], more: ['More', 'Activity, exams, fees and settings'] };
   const body = { home: vHome, study: vStudy, tt: vTT, chat: vChat, more: vMore }[S.tab]();
   const nav = [['home', '🏠', 'Home'], ['study', '📚', 'Study'], ['tt', '🗓️', 'Timetable'], ['chat', '💬', 'Chat'], ['more', '⚙️', 'More']];
   app.innerHTML = `<div class="top"><h1>${titles[S.tab][0]}</h1><p>${titles[S.tab][1]}</p></div><div class="wrap">${body}</div><nav>${nav.map(([k, i, l]) => `<button class="${S.tab === k ? 'on' : ''}" onclick="go('${k}')"><i>${i}</i>${l}</button>`).join('')}</nav>`;
