@@ -30,11 +30,6 @@ async function scrapeAnnouncements(page, links, subject) {
     const sender = nx && nx.split(' ').length <= 5 ? nx : null;
     add('announcement', subject, `${it.title} (${it.date})`, { title: it.title, date: it.date, body, sender, url: links['Announcement/News'] || null }, i, { title: it.title, date: it.date, body });
   });
-  if (!items.length && lines.length) {
-    if (firstTime('annfb') || firstTime('annfb2')) notes.push(`ANN-FALLBACK ${subject}: ${JSON.stringify(lines.slice(0, 12)).slice(0, 450)}`);
-    const body = lines.join('\n').slice(0, 3000);
-    add('announcement', subject, 'All announcements', { title: 'Announcements (not split)', date: null, body, sender: null, url: links['Announcement/News'] || null }, 0, { body });
-  }
 }
 
 async function scrapeRows(page, links, subject, tab, kind, snapshot = false) {
@@ -127,7 +122,7 @@ export async function scrapeCourses(page, ctx, wanted) {
   });
   if (!courses.length) { await dump(page, 'results'); throw new Error('no course cards'); }
   const hrefs = await page.evaluate(() => { const m = {}; document.querySelectorAll('a[href]').forEach((a) => { const mm = (a.innerText || '').match(/\b[A-Z]{2,4}\d{2,3}\b/); if (mm && !m[mm[0]]) m[mm[0]] = a.href; }); return m; });
-  const ok = { announcement: true, outline: true, material: true, assessment: true, marks: true };
+  const ok = { announcement: true, outline: true, assessment: true, marks: true };
   const queue = courses.filter((c) => !wanted.length || wanted.some((w) => `${c.name} ${c.code}`.toLowerCase().includes(w.toLowerCase())));
   const runOne = async (p, c) => {
     const subject = `${c.name} (${c.code})`;
@@ -140,7 +135,6 @@ export async function scrapeCourses(page, ctx, wanted) {
       const step = async (k, fn) => { try { return await fn(); } catch (e) { if (e instanceof StopError) throw e; ok[k] = false; notes.push(`${k} ${c.code}: ${String(e.message).slice(0, 100)}`); return null; } };
       await step('announcement', () => scrapeAnnouncements(p, links, subject));
       await step('outline', () => scrapeRows(p, links, subject, 'Course Outline', 'outline', true));
-      await step('material', () => scrapeMaterial(p, subject, links));
       const a = await step('assessment', () => scrapeRows(p, links, subject, 'Assessments', 'assessment'));
       const s = await step('assessment', () => scrapeRows(p, links, subject, 'Submission', 'submission'));
       await step('marks', () => scrapeGradebook(p, links, subject, [...(a || []), ...(s || [])]));
