@@ -1,6 +1,6 @@
 function vChat() {
   const chips = ['Estimate my GPA', 'My marks in each subject', 'What was announced recently?', 'Find ITC lab files', 'Send all ITC lab files', 'Only announcements on WhatsApp'];
-  const log = S.chat.map((m) => `<div class="m ${m.role === 'user' ? 'u' : 'a'}">${linkify(m.content)}</div>`).join('') || '<div class="m a">Ask about marks, GPA, attendance, announcements or course files. I can also send files to your WhatsApp, change your alert settings and start a fresh check. I answer from your last saved check.</div>';
+  const log = S.chat.map((m) => `<div class="m ${m.role === 'user' ? 'u' : 'a'}">${linkify(m.content)}${m.draft ? `<div class="acts"><button class="btn s" onclick="confirmMail('${m.draft}')">✅ Send email</button><button class="btn g s" onclick="cancelMail('${m.draft}')">Cancel</button></div>` : ''}</div>`).join('') || '<div class="m a">Ask about marks, GPA, attendance, announcements or course files. I can also send files to your WhatsApp, change your alert settings and start a fresh check. I answer from your last saved check.</div>';
   return `<div id="chatlog">${log}</div><div style="height:130px"></div>
   <div class="chips" style="position:fixed;left:0;right:0;bottom:calc(112px + env(safe-area-inset-bottom));z-index:8">${chips.map((c) => `<button onclick="sendChat(${JSON.stringify(c).replace(/"/g, '&quot;')})">${esc(c)}</button>`).join('')}</div>
   <form class="cform" onsubmit="return submitChat(event)"><input id="cq" placeholder="Ask anything…" autocomplete="off"><button class="btn">Send</button></form>`;
@@ -10,7 +10,7 @@ function vMore() {
   const tbl = (k) => by(k).map((r) => `<div class="card"><b>${esc(r.label)}</b>${r.value.row ? kv(r.value) : `<div class="body sm">${esc((r.value.lines || []).join('\n'))}</div>`}</div>`).join('') || empty('Nothing saved yet.');
   let body = '';
   if (S.more === 'activity') body = S.nt.map((n) => `<div class="card"><div class="row"><b>${esc(n.title)}</b><span class="mut sm">${when(n.created_at)}</span></div><div class="sm">${esc(n.body)}</div><div class="sm mut">${n.data?.sent ? '✓ sent to WhatsApp' : 'not sent (alert type off)'}</div></div>`).join('') || empty('No activity yet.');
-  else if (S.more === 'exams') body = tbl('datesheet');
+  else if (S.more === 'exams') body = exams().map((r) => `<div class="card"><b>${esc(r.label)}</b>${kv(r.value)}</div>`).join('') || empty('No upcoming exams. You will get a WhatsApp message when a new datesheet appears.');
   else if (S.more === 'fees') body = tbl('invoice');
   else if (S.more === 'enroll') body = tbl('enrollment');
   else body = vSettings();
@@ -22,9 +22,9 @@ function vSettings() {
   const sel = (s.alert_subjects || []).map((x) => x.toLowerCase());
   const subs = [...new Set(by('attendance').map((x) => x.subject))].sort();
   const iv = [[30, 'Every 30 min (needs a public repo)'], [60, 'Every hour (needs a public repo)'], [120, 'Every 2 hours'], [180, 'Every 3 hours'], [360, 'Every 6 hours'], [720, 'Every 12 hours'], [1440, 'Daily']];
-  const names = { marks: 'Marks', announcement: 'Announcements', material: 'New course files', timetable: 'Timetable changes', attendance: 'Attendance', assignment: 'Assessments & tasks', fees: 'Fees / invoices', exams: 'Exam datesheet', courses: 'Course outline / enrollment', portal: 'Portal notifications' };
+  const names = { deadline: 'Deadline & exam reminders', marks: 'Marks', announcement: 'Announcements', material: 'New course files', timetable: 'Timetable changes', attendance: 'Attendance', assignment: 'Assessments & tasks', fees: 'Fees / invoices', exams: 'Exam datesheet', courses: 'Course outline / enrollment', portal: 'Portal notifications' };
   const chk = (id, on) => `<input type="checkbox" id="${id}" ${on ? 'checked' : ''}>`;
-  return `<h2>Quick presets (apply instantly)</h2><div class="card"><div class="acts"><button class="btn s" onclick="preset('ann')">Only announcements</button><button class="btn s" onclick="preset('marks')">Only marks</button><button class="btn s" onclick="preset('ma')">Marks + announcements</button><button class="btn g s" onclick="preset('all')">Everything</button></div></div>
+  return `<h2>Outlook email</h2><div class="card"><div class="sm mut">Lets the assistant send emails you approve.</div><div class="acts"><button class="btn g s" onclick="msLogin()">Connect Outlook</button><button class="btn g s" onclick="msPoll()">I finished signing in</button></div></div><h2>Quick presets (apply instantly)</h2><div class="card"><div class="acts"><button class="btn s" onclick="preset('ann')">Only announcements</button><button class="btn s" onclick="preset('marks')">Only marks</button><button class="btn s" onclick="preset('ma')">Marks + announcements</button><button class="btn g s" onclick="preset('all')">Everything</button></div></div>
   <h2>Monitoring</h2><div class="card"><label class="t"><span>Pause monitoring</span>${chk('s_pause', s.monitoring_paused)}</label>
   <div class="f"><span>Check frequency</span><select id="s_int">${iv.map(([v, l]) => `<option value="${v}" ${s.interval_minutes == v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
   <div class="f"><span>Time zone</span><input id="s_tz" value="${esc(s.timezone || 'Asia/Karachi')}"></div></div>
