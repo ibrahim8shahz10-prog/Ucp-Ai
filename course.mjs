@@ -1,26 +1,39 @@
-import fs from 'node:fs/promises';
-import JSZip from 'jszip';
-import { INGEST_URL, INGEST_TOKEN, USER_ID, MAX_FILE, MAX_UPLOADS, FILE_BUDGET, T0, okKinds, notes, stat, StopError, add, keyFor, api, num, linesOf, settle, vis, firstTime, lost, goPage, dump, readTables, tabLinks, openTab, contentLines, hdrNote } from './lib.mjs';
+import { okKinds, notes, StopError, add, num, linesOf, settle, vis, firstTime, lost, goPage, dump, readTables, tabLinks, openTab, contentLines, hdrNote } from './lib.mjs';
 
-const DATE = '(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[-/]\\d{1,2}[-/]\\d{4})';
-const HEAD = new RegExp(`^(\\d+)\\s+(.+?)\\s+${DATE}$`);
+const DATE = '(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[-/]\\d{1,2}[-/]\\d{4}|\\d{1,2}\\s+[A-Za-z]{3,9}\\s+\\d{4})';
+const TM = '(?:\\s+\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s?[AaPp][Mm])?)?';
+const HEAD = new RegExp(`^(\\d+)\\s+(.+?)\\s+${DATE}${TM}$`);
+const ISDATE = new RegExp(`^${DATE}${TM}$`);
+const nr = (x) => { const n = num(x); return n == null ? '' : String(Math.round(n * 100) / 100); };
 
 async function scrapeAnnouncements(page, links, subject) {
   await openTab(page, links, 'Announcement/News');
+  const items = [];
+  for (const t of await readTables(page)) {
+    const bi = t.headers.findIndex((h) => /desc|detail|message|body|content|text/i.test(h));
+    for (const r of t.rows) {
+      const c = r.cells, di = c.findIndex((x) => ISDATE.test(x));
+      if (di < 0) continue;
+      const title = c.filter((x, i) => i !== di && i !== bi && x && !/^\d+$/.test(x)).sort((a, b) => b.length - a.length)[0];
+      if (title) items.push({ title, date: c[di], body: bi >= 0 ? c[bi] || '' : '' });
+    }
+  }
   const lines = await contentLines(page, 'Attendance');
-  const items = []; let cur = null;
-  for (const l of lines) { const m = l.match(HEAD); if (m) { cur = { title: m[2].trim(), date: m[3], body: [] }; items.push(cur); } else if (cur) cur.body.push(l); }
-  if (firstTime('ann')) notes.push(`ANN-SAMPLE ${subject}: ${JSON.stringify(lines.slice(0, 8)).slice(0, 400)}`);
+  if (!items.length) {
+    let cur = null;
+    for (const l of lines) { const m = l.match(HEAD); if (m) { cur = { title: m[2].trim(), date: m[3], body: [] }; items.push(cur); } else if (cur) cur.body.push(l); }
+    items.forEach((it) => { it.body = it.body.join('\n'); });
+  }
   items.forEach((it, i) => {
-    const bi = it.body.findIndex((l) => /^(kind |best |warm |with )?regards|^sincerely|^thanks|^wassalam|^jazak/i.test(l));
-    const nx = bi >= 0 ? it.body[bi + 1] : null;
+    const body = String(it.body || '').slice(0, 3000), bl = body.split('\n');
+    const bi2 = bl.findIndex((l) => /^(kind |best |warm |with )?regards|^sincerely|^thanks|^wassalam|^jazak/i.test(l)), nx = bi2 >= 0 ? bl[bi2 + 1] : null;
     const sender = nx && nx.split(' ').length <= 5 ? nx : null;
-    const body = it.body.join('\n').slice(0, 3000);
     add('announcement', subject, `${it.title} (${it.date})`, { title: it.title, date: it.date, body, sender, url: links['Announcement/News'] || null }, i, { title: it.title, date: it.date, body });
   });
   if (!items.length && lines.length) {
+    if (firstTime('annfb') || firstTime('annfb2')) notes.push(`ANN-FALLBACK ${subject}: ${JSON.stringify(lines.slice(0, 12)).slice(0, 450)}`);
     const body = lines.join('\n').slice(0, 3000);
-    add('announcement', subject, 'All announcements', { title: 'Announcements', date: null, body, sender: null, url: links['Announcement/News'] || null }, 0, { body });
+    add('announcement', subject, 'All announcements', { title: 'Announcements (not split)', date: null, body, sender: null, url: links['Announcement/News'] || null }, 0, { body });
   }
 }
 
@@ -42,59 +55,7 @@ async function scrapeRows(page, links, subject, tab, kind, snapshot = false) {
   return tables;
 }
 
-const MIME = { pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', zip: 'application/zip', txt: 'text/plain', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' };
-const extOf = (n) => (String(n).split('.').pop() || '').toLowerCase();
-
-async function downloadFile(ctx, page, href, idx) {
-  let buf, ct = '';
-  if (href) {
-    const r = await ctx.request.get(href, { timeout: 90000 });
-    if (!r.ok()) throw new Error('download ' + r.status());
-    ct = (r.headers()['content-type'] || '').split(';')[0];
-    if (/html/.test(ct)) throw new Error('got a web page, not a file');
-    buf = await r.body();
-  } else {
-    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.locator('table tbody tr').nth(idx).locator('td').last().click()]);
-    buf = await fs.readFile(await dl.path());
-  }
-  if (buf.length > MAX_FILE) throw new Error('file over 45 MB');
-  return { buf, ct };
-}
-async function uploadFile(name, buf, ct) {
-  const type = MIME[extOf(name)] || ct || 'application/octet-stream';
-  const r = await fetch(`${INGEST_URL}/api/scraper/upload?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { authorization: `Bearer ${INGEST_TOKEN}`, 'content-type': type }, body: buf });
-  if (!r.ok) throw new Error('upload ' + r.status + ' ' + (await r.text()).slice(0, 80));
-  return (await r.json()).url;
-}
-async function extractText(name, buf) {
-  const ext = extOf(name);
-  try {
-    if (ext === 'docx' || ext === 'pptx') {
-      const zip = await JSZip.loadAsync(buf);
-      const names = Object.keys(zip.files).filter((f) => (ext === 'docx' ? f === 'word/document.xml' : /^ppt\/slides\/slide\d+\.xml$/.test(f)))
-        .sort((a, b) => parseInt(a.match(/\d+/g)?.pop() || 0) - parseInt(b.match(/\d+/g)?.pop() || 0));
-      let out = '';
-      for (const f of names) out += (await zip.files[f].async('string')).replace(/<\/(a:p|w:p)>/g, '\n').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'") + '\n';
-      return out.replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim().slice(0, 40000);
-    }
-    if (ext === 'pdf') {
-      const { default: pdf } = await import('pdf-parse/lib/pdf-parse.js');
-      return ((await pdf(buf)).text || '').replace(/\s+\n/g, '\n').trim().slice(0, 40000);
-    }
-  } catch {}
-  return '';
-}
-async function grabFile(page, ctx, rec, idx) {
-  if (stat.uploads >= MAX_UPLOADS || Date.now() - T0 > FILE_BUDGET) { stat.pending++; return; }
-  try {
-    const { buf, ct } = await downloadFile(ctx, page, rec.value.href, idx);
-    const url = await uploadFile(rec.value.name, buf, ct);
-    rec.value.file_url = url; stat.uploads++;
-    const text = await extractText(rec.value.name, buf);
-    if (text) await api('/api/scraper/filetext', { user_id: USER_ID, record_key: rec.record_key, subject: rec.subject, name: rec.value.name, url, text }).catch(() => {});
-  } catch (e) { stat.pending++; if (notes.length < 40) notes.push(`file ${rec.value.name}: ${String(e.message).slice(0, 80)}`); }
-}
-async function scrapeMaterial(page, ctx, subject, links, stored) {
+async function scrapeMaterial(page, subject, links) {
   await openTab(page, links, 'Course Material');
   const tables = await readTables(page);
   const t = tables.find((x) => x.headers.some((h) => /file|material/i.test(h))) || tables[0];
@@ -104,12 +65,8 @@ async function scrapeMaterial(page, ctx, subject, links, stored) {
   for (const row of t.rows) {
     const c = row.cells;
     if (c.length < 2 || /^sr\.?\s*no/i.test(c[0]) || !c[1]) continue;
-    const name = c[1];
     const href = (row.links.find((l) => l.href && !l.href.endsWith('#')) || {}).href || null;
-    const [base, n] = keyFor('material', subject, name);
-    const rec = add('material', subject, name, { sr: c[0], name, description: c[2] || '', href, file_url: stored[`${base}|${n}`] || null }, i, { name, description: c[2] || '' });
-    if (!rec.value.file_url) await grabFile(page, ctx, rec, i);
-    i++;
+    add('material', subject, c[1], { sr: c[0], name: c[1].slice(0, 1500), description: c[2] || '', href }, i++, { name: c[1], description: c[2] || '' });
   }
 }
 
@@ -147,25 +104,22 @@ async function scrapeGradebook(page, links, subject, enrich) {
     if (/^Assessment$/i.test(cells[0]) && /percentage/i.test(cells[cells.length - 1])) continue;
     const w = cells[0].match(/(\d+(\.\d+)?)\s*%\s*$/);
     const label = cells[0].replace(/\s*\d+(\.\d+)?\s*%\s*$/, '').replace(/\s+/g, ' ').trim();
-    const weight = w ? w[1] : null;
-    const obtained = cells[cells.length - 1];
-    const basis = { obtained, weight, cells };
+    const weight = w ? w[1] : null, obtained = cells[cells.length - 1];
     let percent = num(obtained), got = null, total = null, derived = false;
     if (weight) parent = label;
     else {
       const m = findMarks(label, enrich);
       if (m) { got = m.got; total = m.total; }
-      if (total != null && got == null && percent != null) { got = Math.round(((percent * total) / 100) * 100) / 100; derived = true; }
+      if (total != null && got == null && percent != null) { got = Math.round(percent * total) / 100; derived = true; }
       if (got != null && total && percent == null) percent = Math.round((got / total) * 10000) / 100;
     }
-    add('marks', subject, label, { obtained, weight, cells, percent, parent: weight ? null : parent, got, total, derived }, seq++, basis);
+    add('marks', subject, label, { obtained, weight, cells, percent, parent: weight ? null : parent, got, total, derived }, seq++, { p: nr(obtained), w: weight });
   }
 }
 
-export async function scrapeCourses(page, ctx, wanted, stored) {
+export async function scrapeCourses(page, ctx, wanted) {
   await goPage(page, '/student/results');
-  const lines = await linesOf(page);
-  const courses = [];
+  const lines = await linesOf(page), courses = [];
   let start = lines.findIndex((l) => /^OBE RESULT/i.test(l)) + 1;
   lines.forEach((l, i) => {
     if (/^[A-Z]{2,4}\d{2,3}$/.test(l)) { courses.push({ code: l, name: lines.slice(start, i).join(' ') }); start = i + 1; }
@@ -174,32 +128,35 @@ export async function scrapeCourses(page, ctx, wanted, stored) {
   if (!courses.length) { await dump(page, 'results'); throw new Error('no course cards'); }
   const hrefs = await page.evaluate(() => { const m = {}; document.querySelectorAll('a[href]').forEach((a) => { const mm = (a.innerText || '').match(/\b[A-Z]{2,4}\d{2,3}\b/); if (mm && !m[mm[0]]) m[mm[0]] = a.href; }); return m; });
   const ok = { announcement: true, outline: true, material: true, assessment: true, marks: true };
-  for (const c of courses) {
-    if (wanted.length && !wanted.some((w) => `${c.name} ${c.code}`.toLowerCase().includes(w.toLowerCase()))) continue;
+  const queue = courses.filter((c) => !wanted.length || wanted.some((w) => `${c.name} ${c.code}`.toLowerCase().includes(w.toLowerCase())));
+  const runOne = async (p, c) => {
     const subject = `${c.name} (${c.code})`;
     try {
-      if (hrefs[c.code]) await page.goto(hrefs[c.code], { waitUntil: 'domcontentloaded' });
-      else { await goPage(page, '/student/results'); await vis(page, c.code).click({ timeout: 8000 }); }
-      await settle(page, 900);
-      if (lost(page)) throw new StopError('auth_failed', 'session lost opening ' + c.code);
-      const links = await tabLinks(page);
-      const step = async (k, fn) => {
-        try { return await fn(); }
-        catch (e) { if (e instanceof StopError) throw e; ok[k] = false; notes.push(`${k} ${c.code}: ${String(e.message).slice(0, 100)}`); return null; }
-      };
-      await step('announcement', () => scrapeAnnouncements(page, links, subject));
-      await step('outline', () => scrapeRows(page, links, subject, 'Course Outline', 'outline', true));
-      await step('material', () => scrapeMaterial(page, ctx, subject, links, stored));
-      const a = await step('assessment', () => scrapeRows(page, links, subject, 'Assessments', 'assessment'));
-      const s = await step('assessment', () => scrapeRows(page, links, subject, 'Submission', 'submission'));
-      await step('marks', () => scrapeGradebook(page, links, subject, [...(a || []), ...(s || [])]));
+      if (hrefs[c.code]) await p.goto(hrefs[c.code], { waitUntil: 'domcontentloaded' });
+      else { await goPage(p, '/student/results'); await vis(p, c.code).click({ timeout: 8000 }); }
+      await settle(p, 800);
+      if (lost(p)) throw new StopError('auth_failed', 'session lost opening ' + c.code);
+      const links = await tabLinks(p);
+      const step = async (k, fn) => { try { return await fn(); } catch (e) { if (e instanceof StopError) throw e; ok[k] = false; notes.push(`${k} ${c.code}: ${String(e.message).slice(0, 100)}`); return null; } };
+      await step('announcement', () => scrapeAnnouncements(p, links, subject));
+      await step('outline', () => scrapeRows(p, links, subject, 'Course Outline', 'outline', true));
+      await step('material', () => scrapeMaterial(p, subject, links));
+      const a = await step('assessment', () => scrapeRows(p, links, subject, 'Assessments', 'assessment'));
+      const s = await step('assessment', () => scrapeRows(p, links, subject, 'Submission', 'submission'));
+      await step('marks', () => scrapeGradebook(p, links, subject, [...(a || []), ...(s || [])]));
     } catch (e) {
       if (e instanceof StopError) throw e;
       Object.keys(ok).forEach((k) => (ok[k] = false));
-      await dump(page, `course ${c.code}`);
+      await dump(p, `course ${c.code}`);
       notes.push(`course ${c.code}: ${String(e.message).slice(0, 100)}`);
     }
-  }
+  };
+  const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
+    const p = await ctx.newPage(); p.setDefaultTimeout(15000);
+    try { while (queue.length) await runOne(p, queue.shift()); } finally { await p.close().catch(() => {}); }
+  });
+  await Promise.all(workers);
   Object.entries(ok).forEach(([k, v]) => v && okKinds.add(k));
   if (ok.assessment) okKinds.add('submission');
 }
+// END course
