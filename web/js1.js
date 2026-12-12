@@ -70,11 +70,23 @@ function markInfo(subj, label, v, parent) {
 }
 const markTxt = (m) => (m.total != null && m.got != null ? `${f2(m.got)}/${f2(m.total)}` : m.p != null ? `${f2(m.p)}%` : '—');
 function deadlines() {
-  const now = Date.now(), out = [];
+  const now = Date.now(), seen = new Set(), out = [];
   [...by('assessment'), ...by('submission')].forEach((r) => {
     const row = r.value.row || {}, d = row['Due Date'] || row['Due date'] || '', t = Date.parse(String(d).replace(' ', 'T'));
-    if (t && t > now) out.push({ r, t });
+    const key = r.subject + '|' + String(r.label).toLowerCase().replace(/assignments?/, 'assignment').replace(/\s+/g, '') + '|' + t;
+    if (t && t > now && !seen.has(key)) { seen.add(key); out.push({ r, t }); }
   });
   return out.sort((a, b) => a.t - b.t);
 }
+const dmy = (t) => { const o = []; String(t).replace(/(\d{4})-(\d{2})-(\d{2})/g, (m, y, mo, d) => o.push(Date.UTC(+y, +mo - 1, +d))); String(t).replace(/\b(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})\b/g, (m, d, mo, y) => o.push(Date.UTC(+y, +mo - 1, +d))); return o; };
+function annActive(r) {
+  const v = r.value || {};
+  if (!v.body && /^Announcements/i.test(v.title || '')) return false;
+  const today = Date.parse(new Date().toLocaleDateString('en-CA', { timeZone: tzone() }) + 'T00:00:00Z'), all = dmy(`${v.title} ${v.body}`);
+  if (all.length) return all.some((x) => x >= today);
+  const p = dmy(v.date || '')[0] ?? Date.parse(r.last_changed);
+  return today - p <= 3 * 86400000;
+}
+const exams = () => by('datesheet').filter((r) => { const d = Date.parse(`${(r.value.row || {}).Date}T23:59:00`); return d && d > Date.now(); }).sort((a, b) => String((a.value.row || {}).Date).localeCompare(String((b.value.row || {}).Date)));
 // END js1
+                          
