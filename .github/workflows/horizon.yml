@@ -32,6 +32,8 @@ jobs:
         run: node scrape.mjs
         env:
           HORIZON_SESSION: ${{ secrets.HORIZON_SESSION }}
+          MS_SESSION: ${{ secrets.MS_SESSION }}
           INGEST_URL: ${{ secrets.INGEST_URL }}
           INGEST_TOKEN: ${{ secrets.INGEST_TOKEN }}
           USER_ID: ${{ secrets.USER_ID }}
+          
