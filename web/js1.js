@@ -3,7 +3,7 @@ const SCALE = [[85, 4.0, 'A'], [80, 3.67, 'A-'], [75, 3.33, 'B+'], [70, 3.0, 'B'
 const sb = supabase.createClient(SB_URL, SB_KEY);
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { tab: 'home', study: 'courses', more: 'activity', cl: [], course: null, day: null, q: '', fs: '', user: null, set: null, R: [], ch: [], nt: [], run: null, chat: [], busy: false };
+const S = { tab: 'home', study: 'courses', more: 'activity', cl: [], course: null, day: null, q: '', fs: '', user: null, set: null, R: [], ch: [], nt: [], run: null, T: {}, chat: [], busy: false };
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const num = (s) => { const m = String(s ?? '').replace(/,/g, '').match(/-?\d+(\.\d+)?/); return m ? parseFloat(m[0]) : null; };
 const f2 = (n) => String(Math.round(n * 100) / 100);
@@ -24,14 +24,23 @@ async function pageAll(build) {
   for (;;) { const { data, error } = await build().range(from, from + 999); if (error) throw error; out = out.concat(data); if (data.length < 1000) return out; from += 1000; }
 }
 async function load() {
-  const [R, ch, nt, set, run] = await Promise.all([
+  const [R, ch, nt, set, run, tot] = await Promise.all([
     pageAll(() => sb.from('records').select('*').eq('removed', false).order('record_key')),
     sb.from('changes').select('*').order('detected_at', { ascending: false }).limit(60),
-    sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(60),
+    sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(80),
     sb.from('settings').select('*').maybeSingle(),
     sb.from('monitor_runs').select('*').eq('source', 'horizon').order('started_at', { ascending: false }).limit(1),
+    sb.from('mark_totals').select('*'),
   ]);
   S.R = R; S.ch = ch.data || []; S.nt = nt.data || []; S.set = set.data; S.run = (run.data || [])[0] || null;
+  S.T = {}; (tot.data || []).forEach((x) => (S.T[`${x.subject}|${String(x.label).toLowerCase()}`] = Number(x.total)));
+}
+async function api(path, body) {
+  const { data } = await sb.auth.getSession();
+  const r = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + data.session.access_token }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+  return j;
 }
 function courses() {
   const m = new Set();
@@ -52,9 +61,20 @@ function gpa() {
   courses().forEach((s) => { const m = marksCalc(s), c = CREDITS[code(s)]; if (m.pct != null && c) { pts += c * gradeOf(m.pct)[1]; cr += c; } });
   return cr ? { v: pts / cr, cr } : null;
 }
-function scoreTxt(v) {
-  const p = v.percent ?? num(v.obtained);
-  if (v.got != null && v.total != null) return `${v.derived ? '≈ ' : ''}${f2(v.got)} / ${f2(v.total)} · ${f2(p ?? (v.got / v.total) * 100)}%`;
-  return p != null ? `${f2(p)}%` : esc(v.obtained);
+const totalOf = (subj, label, parent) => S.T[`${subj}|${String(label).toLowerCase()}`] ?? S.T[`${subj}|${String(parent || '').toLowerCase()}`];
+function markInfo(subj, label, v, parent) {
+  const p = v.percent ?? num(v.obtained), total = v.total ?? totalOf(subj, label, parent || v.parent);
+  let got = v.got;
+  if (total != null && got == null && p != null) got = Math.round(p * total) / 100;
+  return { p, total, got };
+}
+const markTxt = (m) => (m.total != null && m.got != null ? `${f2(m.got)}/${f2(m.total)}` : m.p != null ? `${f2(m.p)}%` : '—');
+function deadlines() {
+  const now = Date.now(), out = [];
+  [...by('assessment'), ...by('submission')].forEach((r) => {
+    const row = r.value.row || {}, d = row['Due Date'] || row['Due date'] || '', t = Date.parse(String(d).replace(' ', 'T'));
+    if (t && t > now) out.push({ r, t });
+  });
+  return out.sort((a, b) => a.t - b.t);
 }
 // END js1
