@@ -33,6 +33,9 @@ jobs:
         env:
           HORIZON_SESSION: ${{ secrets.HORIZON_SESSION }}
           MS_SESSION: ${{ secrets.MS_SESSION }}
+          MS_EMAIL: ${{ secrets.MS_EMAIL }}
+          MS_PASSWORD: ${{ secrets.MS_PASSWORD }}
+          MS_TOTP: ${{ secrets.MS_TOTP }}
           INGEST_URL: ${{ secrets.INGEST_URL }}
           INGEST_TOKEN: ${{ secrets.INGEST_TOKEN }}
           USER_ID: ${{ secrets.USER_ID }}
