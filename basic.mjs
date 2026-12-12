@@ -1,12 +1,25 @@
 import { add, goPage, bodyText, linesOf, dump, contentLines, readTables } from './lib.mjs';
 
+const A = /^(.*?)\s*Attendance:\s*([\d.]+)\s*%/i;
+const parseAtt = (lines) => lines.map((l, i) => { const m = l.match(A); return m ? { i, subject: (m[1] || lines[i - 1] || '').trim(), pct: parseFloat(m[2]) } : null; }).filter(Boolean);
+
 export async function scrapeAttendance(page) {
   await goPage(page, '/student/attendance');
-  const t = await bodyText(page);
-  const re = /(?:^|\n)([^\n:]+?)[\s\n]+Attendance:\s*([\d.]+)\s*%/g;
-  let m, i = 0;
-  while ((m = re.exec(t))) add('attendance', m[1].trim(), 'percentage', { percent: parseFloat(m[2]) }, i++);
-  if (!i) { await dump(page, 'attendance'); throw new Error('no attendance rows'); }
+  const first = parseAtt(await linesOf(page));
+  if (!first.length) { await dump(page, 'attendance'); throw new Error('no attendance rows'); }
+  first.forEach((a, k) => add('attendance', a.subject, 'percentage', { percent: a.pct }, k));
+  try {
+    const heads = page.getByText(/Attendance:\s*[\d.]+\s*%/);
+    const n = await heads.count();
+    for (let i = 0; i < n; i++) await heads.nth(i).click({ timeout: 2500 }).catch(() => {});
+    await page.waitForTimeout(800);
+    const lines = await linesOf(page), idx = parseAtt(lines);
+    idx.forEach((a, k) => {
+      const end = k + 1 < idx.length ? idx[k + 1].i - 1 : lines.length;
+      const block = lines.slice(a.i + 1, end).filter((l) => l.length < 120).slice(0, 80);
+      if (block.length) add('attendance_log', a.subject, 'log', { lines: block }, k);
+    });
+  } catch {}
 }
 
 export async function scrapeTimetable(page) {
@@ -52,3 +65,4 @@ export async function scrapeGeneric(page, path, kind) {
   }
   if (!n) add(kind, 'Horizon', 'snapshot', { lines: (await linesOf(page)).filter((l) => !NAV.has(l) && !/^\d+$/.test(l)).slice(0, 80) }, 0);
 }
+// END basic
