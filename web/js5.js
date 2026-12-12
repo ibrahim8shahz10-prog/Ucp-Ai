@@ -18,8 +18,8 @@ async function setTotal(el) {
   if (error) return alert('Error: ' + error.message);
   await load(); render();
 }
-const NT_KEYS = ['marks', 'announcement', 'material', 'timetable', 'attendance', 'assignment', 'fees', 'exams', 'courses', 'portal'];
-const PRESETS = { ann: ['announcement'], marks: ['marks'], ma: ['marks', 'announcement'], all: ['marks', 'announcement', 'material', 'timetable', 'attendance', 'assignment', 'fees', 'exams', 'courses'] };
+const NT_KEYS = ['marks', 'announcement', 'material', 'timetable', 'attendance', 'assignment', 'deadline', 'fees', 'exams', 'courses', 'portal'];
+const PRESETS = { ann: ['announcement'], marks: ['marks'], ma: ['marks', 'announcement'], all: ['marks', 'announcement', 'material', 'timetable', 'attendance', 'assignment', 'deadline', 'fees', 'exams', 'courses'] };
 async function preset(k) {
   const nt = {}; NT_KEYS.forEach((x) => (nt[x] = PRESETS[k].includes(x)));
   const { error } = await sb.from('settings').update({ notify_types: nt, whatsapp_enabled: true, alert_subjects: [], alert_change_types: ['new', 'changed', 'removed'] }).eq('user_id', S.user.id);
@@ -44,7 +44,7 @@ async function sendChat(text) {
   S.chat.push({ role: 'user', content: text }); S.busy = true; S.chat.push({ role: 'assistant', content: '…' }); render();
   try {
     const j = await api('/api/chat', { messages: S.chat.slice(0, -1).slice(-6) });
-    S.chat[S.chat.length - 1] = { role: 'assistant', content: j.reply };
+    S.chat[S.chat.length - 1] = { role: 'assistant', content: j.reply, draft: j.draft };
     if (/Updated:|is now out of/.test(j.reply)) await load();
   } catch (e) { S.chat[S.chat.length - 1] = { role: 'assistant', content: 'Error: ' + e.message }; }
   S.busy = false; render(); window.scrollTo(0, document.body.scrollHeight);
@@ -72,4 +72,16 @@ async function start() {
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user && S.tab !== 'chat') load().then(render).catch(() => {}); });
 start();
+async function askTotal(el) {
+  const v = prompt(`${el.dataset.l}: out of how many marks?`); if (v === null) return;
+  const t = parseFloat(v), row = { user_id: S.user.id, subject: el.dataset.s, label: el.dataset.l.toLowerCase() };
+  const { error } = t > 0 ? await sb.from('mark_totals').upsert({ ...row, total: t }) : await sb.from('mark_totals').delete().match(row);
+  if (error) return alert('Error: ' + error.message);
+  await load(); render();
+}
+async function msLogin() { try { const j = await api('/api/email/login', {}); if (j.error) return alert(j.error); prompt(`1) Open ${j.url}\n2) Enter this code, sign in with your UCP account and approve.\n3) Come back and tap "I finished signing in".`, j.code); } catch (e) { alert('Error: ' + e.message); } }
+async function msPoll() { try { const j = await api('/api/email/poll', {}); alert(j.ok ? 'Outlook connected ✓' : 'Not finished yet: ' + (j.msg || '')); } catch (e) { alert('Error: ' + e.message); } }
+async function confirmMail(id) { try { const j = await api('/api/email/confirm', { id }); if (j.sent) alert('Email sent ✓'); else if (j.link) { alert('Outlook is not connected, so I am opening a ready draft in Outlook.\n' + (j.msg || '')); window.open(j.link, '_blank'); } else alert(j.error || 'Could not send'); } catch (e) { alert('Error: ' + e.message); } }
+async function cancelMail(id) { await api('/api/email/cancel', { id }).catch(() => {}); S.chat.forEach((m) => { if (m.draft === id) delete m.draft; }); render(); }
 // END js5
+  
