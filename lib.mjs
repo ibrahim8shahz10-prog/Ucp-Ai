@@ -137,7 +137,7 @@ export async function openWithSession(ctx, page) {
 export async function goPage(page, path) {
   await page.goto(BASE + path, { waitUntil: 'domcontentloaded' });
   await settle(page, 1200);
-  if (lost(page)) throw new StopError('auth_failed', 'session lost while opening ' + path);
+  if (lost(page)) await (await import('./login.mjs')).reauth2(page);
 }
 export async function dump(page, label) {
   if (stat.dumps >= 4) return;
