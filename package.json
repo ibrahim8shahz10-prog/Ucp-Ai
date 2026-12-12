@@ -1,6 +1,1 @@
-{
-  "name": "ucp-ai-scraper",
-  "private": true,
-  "type": "module",
-  "dependencies": { "playwright": "1.49.1", "jszip": "3.10.1", "pdf-parse": "1.1.1" }
-}
+{ "name": "ucp-ai-scraper", "private": true, "type": "module", "dependencies": { "playwright": "1.49.1" } }
