@@ -29,23 +29,110 @@ export const settle = async (page, ms = 1000) => { await page.waitForLoadState('
 export const vis = (page, text) => page.locator(`text="${text}" >> visible=true`).first();
 export const firstTime = (k) => (once.has(k) ? false : (once.add(k), true));
 
-function parseCookies(raw) {
-  const s = (raw || '').trim();
-  if (!s) throw new StopError('auth_failed', 'HORIZON_SESSION secret is empty');
-  let list;
+const MS_HINT = process.env.MS_ACCOUNT_HINT || 'L1F26BSSC0038@ucp.edu.pk';
+const COOKIE_DOMAINS = /(?:^|\.)(?:horizon\.ucp\.edu\.pk|login\.microsoftonline\.com|login\.live\.com|microsoft\.com|microsoftonline\.com)$/;
+
+function normalizeCookieList(raw) {
+  if (!raw) return [];
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    if (Array.isArray(raw.cookies)) return normalizeCookieList(raw.cookies);
+    return [];
+  }
+  const s = String(raw).trim();
+  if (!s) return [];
+  if (s.startsWith('{')) {
+    const obj = JSON.parse(s);
+    if (Array.isArray(obj.cookies)) return normalizeCookieList(obj.cookies);
+    return [];
+  }
   if (s.startsWith('[')) {
-    list = JSON.parse(s).filter((c) => !c.domain || /horizon\.ucp\.edu\.pk$/.test(c.domain.replace(/^\./, '')))
-      .map((c) => ({ name: c.name, value: c.value, domain: c.domain || 'horizon.ucp.edu.pk', path: c.path || '/', secure: c.secure !== false, httpOnly: !!c.httpOnly }));
-  } else list = [{ name: 'session_id', value: s.replace(/^session_id=/, ''), domain: 'horizon.ucp.edu.pk', path: '/', secure: true, httpOnly: true }];
-  if (!list.length) throw new StopError('auth_failed', 'no Horizon cookies found in HORIZON_SESSION');
+    return JSON.parse(s)
+      .filter((c) => c && c.name && c.value !== undefined && (!c.domain || COOKIE_DOMAINS.test(String(c.domain).replace(/^\./, ''))))
+      .map((c) => ({
+        name: String(c.name),
+        value: String(c.value),
+        domain: c.domain || 'horizon.ucp.edu.pk',
+        path: c.path || '/',
+        secure: c.secure !== false,
+        httpOnly: !!c.httpOnly,
+        ...(c.expires ? { expires: Number(c.expires) } : {}),
+        ...(c.sameSite ? { sameSite: c.sameSite } : {}),
+      }));
+  }
+  return [{
+    name: 'session_id',
+    value: s.replace(/^session_id=/, ''),
+    domain: 'horizon.ucp.edu.pk',
+    path: '/',
+    secure: true,
+    httpOnly: true,
+  }];
+}
+
+async function loadSavedCookies() {
+  let list = [];
+  if (INGEST_URL && INGEST_TOKEN) {
+    try {
+      const data = await api('/api/scraper/session');
+      list = normalizeCookieList(data?.session);
+    } catch {}
+  }
+  if (!list.length && HORIZON_SESSION) {
+    list = normalizeCookieList(HORIZON_SESSION);
+  }
   return list;
 }
+
+async function saveSessionCookies(ctx, page) {
+  if (!INGEST_URL || !INGEST_TOKEN) return;
+  try {
+    const cookies = (await ctx.cookies([BASE, 'https://login.microsoftonline.com', 'https://login.live.com']))
+      .filter((c) => COOKIE_DOMAINS.test(String(c.domain || '').replace(/^\./, '')));
+    if (cookies.length) {
+      await api('/api/scraper/session', { cookies, url: page.url(), updated_at: new Date().toISOString() });
+    }
+  } catch {}
+}
+
 export const lost = (page) => /\/web\/login|login\.microsoftonline\.com|login\.live\.com/.test(page.url());
+
+async function tryMicrosoftLogin(page) {
+  if (/\/web\/login/.test(page.url())) {
+    const msBtn = page.getByRole('link', { name: /microsoft/i })
+      .or(page.getByRole('button', { name: /microsoft/i }))
+      .or(page.locator('a[href*="microsoft"], button:has-text("Microsoft"), a:has-text("Microsoft")'))
+      .first();
+    if (await msBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
+      await msBtn.click().catch(() => {});
+      await settle(page, 1500);
+    }
+  }
+  if (/login\.microsoftonline\.com|login\.live\.com/.test(page.url())) {
+    const tile = page.locator(`[data-test-id*="${MS_HINT}" i], div:has-text("${MS_HINT}"), button:has-text("${MS_HINT}"), text="${MS_HINT}"`).first();
+    if (await tile.isVisible({ timeout: 3500 }).catch(() => false)) {
+      await tile.click().catch(() => {});
+      await page.waitForURL(/horizon\.ucp\.edu\.pk/, { timeout: 15000 }).catch(() => {});
+      await settle(page, 1500);
+    }
+  }
+  return !lost(page);
+}
+
 export async function openWithSession(ctx, page) {
-  await ctx.addCookies(parseCookies(HORIZON_SESSION));
+  const cookies = await loadSavedCookies();
+  if (!cookies.length) {
+    throw new StopError('auth_failed', 'No saved Horizon or Microsoft session cookies found');
+  }
+  await ctx.addCookies(cookies);
   await page.goto(BASE + '/student/dashboard', { waitUntil: 'domcontentloaded' });
   await settle(page, 1500);
-  if (lost(page)) throw new StopError('auth_failed', 'Horizon session expired: export a fresh HORIZON_SESSION cookie');
+  if (lost(page)) {
+    await tryMicrosoftLogin(page);
+  }
+  if (lost(page)) {
+    throw new StopError('auth_failed', 'Horizon session expired: re-authenticate Microsoft SSO session');
+  }
+  await saveSessionCookies(ctx, page);
 }
 export async function goPage(page, path) {
   await page.goto(BASE + path, { waitUntil: 'domcontentloaded' });
