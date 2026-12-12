@@ -1,0 +1,85 @@
+function xDmy(t) { const o = []; String(t).replace(/(\d{4})-(\d{2})-(\d{2})/g, (m, y, mo, d) => o.push(Date.UTC(+y, +mo - 1, +d))); String(t).replace(/\b(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})\b/g, (m, d, mo, y) => o.push(Date.UTC(+y, +mo - 1, +d))); return o; }
+function xActive(r) {
+  const v = r.value || {}, today = Date.parse(new Date().toLocaleDateString('en-CA', { timeZone: tzone() }) + 'T00:00:00Z');
+  const posted = xDmy(v.date || '')[0] ?? Date.parse(r.last_changed), fut = xDmy(`${v.title} ${v.body}`).filter((x) => x > posted);
+  return fut.length ? Math.max(...fut) >= today : today - posted <= 3 * 86400000;
+}
+function xExams() { return by('datesheet').filter((r) => { const d = Date.parse(`${(r.value.row || {}).Date}T23:59:00`); return d && d > Date.now(); }).sort((a, b) => String((a.value.row || {}).Date).localeCompare(String((b.value.row || {}).Date))); }
+function xDeadlines() {
+  const now = Date.now(), seen = new Set(), out = [];
+  [...by('assessment'), ...by('submission')].forEach((r) => {
+    const row = r.value.row || {}, t = Date.parse(String(row['Due Date'] || row['Due date'] || '').replace(' ', 'T')), key = r.subject + '|' + String(r.label).toLowerCase().replace(/assignments?/, 'assignment').replace(/\s+/g, '') + '|' + t;
+    if (t && t > now && !seen.has(key)) { seen.add(key); out.push({ r, t }); }
+  });
+  return out.sort((a, b) => a.t - b.t);
+}
+const xDeadRow = (d) => `<div class="card"><div class="row"><b>${esc(String(d.r.label).replace(/assignments/i, 'Assignment'))}</b><span class="chip warn">Due ${new Date(d.t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</span></div><div class="sm mut">${esc(strip(d.r.subject))}</div></div>`;
+
+function marksHTML(subj) {
+  const m = marksCalc(subj);
+  if (!m.groups.length) return empty('No marks yet.');
+  const head = `<div class="row"><div><b>${esc(strip(subj))}</b><div class="sm mut">${m.pct != null ? `${f2(m.e)} of ${f2(m.w)} course marks so far` : 'Waiting for marks'}</div></div>${m.pct != null ? `<div class="rg">${ring(m.pct)}<span class="chip ${pcol(m.pct)}">${gradeOf(m.pct)[2]}</span></div>` : ''}</div>`;
+  const grp = (x) => {
+    const h = x.head, top = h ? `<div class="row"><b>${esc(h.label)} <span class="mut sm">· ${esc(h.value.weight)}% of course</span></b><b>${esc(h.value.obtained)}%</b></div>` : '';
+    const kids = x.kids.map((k) => { const mi = markInfo(subj, k.label, k.value, h?.label); return `<div class="kid" data-s="${esc(subj)}" data-l="${esc(k.label)}" data-p="${esc(h?.label || '')}" onclick="askTotal(this)"><span>${esc(k.label)}</span><span><b>${markTxt(mi)}</b>${mi.total != null && mi.p != null ? ` <span class="mut sm">${f2(mi.p)}%</span>` : ' <span class="chip">tap: set total</span>'}</span></div>`; }).join('');
+    return `<div class="grp">${top}${kids}</div>`;
+  };
+  return `<div class="card">${head}${m.groups.map(grp).join('')}</div>`;
+}
+async function askTotal(el) {
+  const v = prompt(`${el.dataset.l}: out of how many marks?`); if (v === null) return;
+  const t = parseFloat(v), whole = t > 0 && el.dataset.p && confirm(`Use ${t} for every "${el.dataset.p}" item?`);
+  const row = { user_id: S.user.id, subject: el.dataset.s, label: (whole ? el.dataset.p : el.dataset.l).toLowerCase() };
+  const { error } = t > 0 ? await sb.from('mark_totals').upsert({ ...row, total: t }) : await sb.from('mark_totals').delete().match(row);
+  if (error) return alert('Error: ' + error.message);
+  await load(); render();
+}
+function courseDetail(s) {
+  const m = marksCalc(s), a = by('attendance').find((x) => x.subject.toLowerCase() === strip(s).toLowerCase()), f = (k) => by(k).filter((r) => r.subject === s);
+  const dl = xDeadlines().filter((d) => d.r.subject === s);
+  const outline = f('outline').map((r) => `<div class="card"><b>${esc(r.label)}</b>${r.value.row ? kv(r.value) : `<div class="body sm">${esc((r.value.lines || []).join('\n'))}</div>`}</div>`).join('');
+  return `<div class="card"><button class="btn g s" onclick="openCourse(null)">← All courses</button><h3 style="margin:10px 0 2px">${esc(strip(s))}</h3><div class="sm mut">${esc(code(s) || '')} ${CREDITS[code(s)] ? '· ' + CREDITS[code(s)] + ' credit hrs' : ''}</div><div style="margin-top:8px">${a ? `<span class="chip ${pcol(a.value.percent)}">Attendance ${a.value.percent}%</span> ` : ''}${m.pct != null ? `<span class="chip ${pcol(m.pct)}">${f2(m.pct)}% so far</span>` : ''}</div></div>
+  <h2>Marks</h2>${marksHTML(s)}${dl.length ? `<h2>Upcoming deadlines</h2>${dl.map(xDeadRow).join('')}` : ''}
+  <h2>Announcements</h2>${f('announcement').filter(xActive).map(annRow).join('') || empty('No active announcements.')}
+  <h2>Course outline</h2>${outline || empty('None.')}`;
+}
+function vStudy() {
+  const tabs = [['courses', 'Courses'], ['marks', 'Marks'], ['att', 'Attendance'], ['notices', 'Notices']];
+  let body = '';
+  if (S.study === 'courses') { S.cl = courses(); body = S.course != null && S.cl[S.course] ? courseDetail(S.cl[S.course]) : courseList(); }
+  else if (S.study === 'marks') { const g = gpa(); body = `<div class="card hero"><div class="mut sm">Estimated GPA (graded items, assumed scale)</div><div class="big">${g ? g.v.toFixed(2) : '—'}</div><div class="sm mut" style="margin-top:6px">Tap any item to set what it is out of, like 18/20.</div></div>` + (courses().map(marksHTML).join('') || empty('No marks saved yet.')); }
+  else if (S.study === 'att') body = attView();
+  else body = by('announcement').filter(xActive).sort((a, b) => (b.value.date || '').localeCompare(a.value.date || '')).map(annRow).join('') || empty('No active announcements. Expired ones are removed automatically.');
+  return seg(tabs, S.study === 'files' ? 'courses' : S.study, 'setStudy') + body;
+}
+function vHome() {
+  const att = by('attendance'), low = att.filter((r) => r.value.percent < 85).sort((a, b) => a.value.percent - b.value.percent);
+  const today = new Date().toLocaleDateString('en-US', { weekday: 'long', timeZone: tzone() });
+  const cls = by('timetable').filter((r) => r.value.day === today).sort((a, b) => a.value.start.localeCompare(b.value.start));
+  const r = S.run, ok = r && r.status === 'ok', g = gpa(), im = S.set?.interval_minutes;
+  const avg = att.length ? att.reduce((n, x) => n + x.value.percent, 0) / att.length : null;
+  const ints = im ? (im >= 60 ? `every ${f2(im / 60)} h` : `every ${im} min`) : '';
+  const stale = r && ok && im && Date.now() - new Date(r.started_at) > im * 60000 * 2.5;
+  const stat = !r ? '<b class="mut">No checks yet</b>' : ok ? '<b class="ok">● Monitoring OK</b>' : `<b class="bad">● ${esc(r.status)}</b>`;
+  const dl = xDeadlines().slice(0, 4), ex = xExams(), an = sortedBy(by('announcement').filter(xActive), 'last_changed'), e0 = ex[0] && (ex[0].value.row || {});
+  return `<div class="card hero"><div class="row"><div>${stat}<div class="sm mut">${r ? 'Last check ' + ago(r.started_at) : ''} ${ints ? '· ' + ints : ''}</div></div><button class="btn s" onclick="checkNow()">Check now</button></div>${S.set?.monitoring_paused ? '<div class="sm warn" style="margin-top:6px">Monitoring is paused.</div>' : ''}${stale ? '<div class="sm warn" style="margin-top:6px">No recent check. Tap Check now.</div>' : ''}${r && !ok ? '<div class="sm bad" style="margin-top:6px">Login expired. Details: More → Settings → Diagnostics.</div>' : ''}</div>
+  <div class="grid"><div class="card"><div class="mut sm">Attendance avg</div><div class="big ${avg != null ? pcol(avg) : ''}">${avg != null ? f2(avg) + '%' : '—'}</div></div><div class="card"><div class="mut sm">GPA estimate</div><div class="big">${g ? g.v.toFixed(2) : '—'}</div></div><div class="card"><div class="mut sm">Upcoming exams</div><div class="big">${ex.length}</div></div><div class="card"><div class="mut sm">Active announcements</div><div class="big">${an.length}</div></div></div>
+  <h2>Today · ${today}</h2>${cls.length ? cls.map(classCard).join('') : empty('No classes today.')}
+  ${e0 ? `<h2>Next exam</h2><div class="card"><b>${esc(e0.Class || ex[0].label)}</b><div class="sm mut">${esc(e0.Date)} · ${esc(e0.Time || '')} · ${esc(e0.Venue || '')}</div></div>` : ''}
+  ${dl.length ? `<h2>Upcoming deadlines</h2>${dl.map(xDeadRow).join('')}` : ''}
+  <h2>Needs attention</h2>${low.length ? low.map((x) => `<div class="card"><div class="row"><span>${esc(x.subject)}</span><b class="${pcol(x.value.percent)}">${x.value.percent}%</b></div></div>`).join('') : '<div class="card ok">Attendance is 85% or above in every subject ✓</div>'}
+  <h2>Active announcements</h2>${an.slice(0, 4).map(annRow).join('') || empty('No active announcements.')}
+  <h2>Recent activity</h2>${S.nt.slice(0, 3).map((n) => `<div class="card"><div class="row"><b>${esc(n.title)}</b><span class="mut sm">${when(n.created_at)}</span></div><div class="sm">${esc(n.body)}</div></div>`).join('') || empty('No activity yet.')}`;
+}
+function vMore() {
+  const tabs = [['activity', 'Activity'], ['exams', 'Exams'], ['fees', 'Fees'], ['enroll', 'Enrolled'], ['settings', 'Settings']];
+  const tbl = (k) => by(k).map((r) => `<div class="card"><b>${esc(r.label)}</b>${r.value.row ? kv(r.value) : `<div class="body sm">${esc((r.value.lines || []).join('\n'))}</div>`}</div>`).join('') || empty('Nothing saved yet.');
+  let body = '';
+  if (S.more === 'activity') body = S.nt.map((n) => `<div class="card"><div class="row"><b>${esc(n.title)}</b><span class="mut sm">${when(n.created_at)}</span></div><div class="sm">${esc(n.body)}</div><div class="sm mut">${n.data?.sent ? '✓ sent to WhatsApp' : 'not sent (alert type off)'}</div></div>`).join('') || empty('No activity yet.');
+  else if (S.more === 'exams') body = xExams().map((r) => `<div class="card"><b>${esc(r.label)}</b>${kv(r.value)}</div>`).join('') || empty('No upcoming exams. You get a WhatsApp message when a new datesheet appears.');
+  else if (S.more === 'fees') body = tbl('invoice');
+  else if (S.more === 'enroll') body = tbl('enrollment');
+  else body = vSettings();
+  return seg(tabs, S.more, 'setMore') + body;
+}
+// END js6
