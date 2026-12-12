@@ -1,5 +1,5 @@
 import { chromium } from 'playwright';
-import { USER_ID, records, okKinds, notes, stat, StopError, hash, api, openWithSession } from './lib.mjs';
+import { USER_ID, records, okKinds, notes, StopError, hash, api, openWithSession } from './lib.mjs';
 import { scrapeAttendance, scrapeTimetable, scrapeNotifications, scrapeGeneric } from './basic.mjs';
 import { scrapeCourses } from './course.mjs';
 
@@ -26,13 +26,12 @@ async function send(status, details, state) {
 
 const cfg = await api('/api/scraper/config?force=1');
 if (cfg.paused) { console.log('Monitoring paused'); process.exit(0); }
-const state = await api(`/api/scraper/state?user_id=${USER_ID}`).catch(() => ({ sig: {}, files: {}, kinds: [] }));
+const state = await api(`/api/scraper/state?user_id=${USER_ID}`).catch(() => ({ sig: {}, kinds: [] }));
 
 const browser = await chromium.launch();
 const ctx = await browser.newContext({
   viewport: { width: 412, height: 915 },
   userAgent: 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
-  acceptDownloads: true,
 });
 const page = await ctx.newPage();
 page.setDefaultTimeout(15000);
@@ -52,7 +51,7 @@ try {
     try { await fn(); okKinds.add(kind); }
     catch (e) { if (e instanceof StopError) throw e; notes.push(`${kind}: ${String(e.message).slice(0, 160)}`); }
   }
-  await scrapeCourses(page, ctx, cfg.subjects || [], state.files || {}).catch((e) => {
+  await scrapeCourses(page, ctx, cfg.subjects || []).catch((e) => {
     if (e instanceof StopError) throw e;
     notes.push(`courses: ${String(e.message).slice(0, 160)}`);
   });
@@ -63,8 +62,9 @@ try {
 } finally {
   await browser.close();
 }
-notes.push(`files uploaded ${stat.uploads}, pending ${stat.pending}, records ${records.length}`);
+notes.push(`records ${records.length}`);
 details = [details, ...notes].filter(Boolean).join(' | ').slice(0, 3500);
 await send(status, details, state);
-console.log(status, records.length, 'records', details.slice(0, 500));
+console.log(status, records.length, 'records');
 process.exit(status === 'ok' ? 0 : 1);
+// END scrape
