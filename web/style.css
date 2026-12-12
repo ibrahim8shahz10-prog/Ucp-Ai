@@ -6,6 +6,7 @@ body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-appl
 .wrap{padding:4px 0 14px}
 h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin:18px 16px 6px}
 .card{background:var(--s1);border:1px solid var(--line);border-radius:16px;margin:8px 12px;padding:13px 14px}
+.hero{background:linear-gradient(135deg,#17284d,#111a2e)}
 .row{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .mut{color:var(--mut)}.sm{font-size:13px}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
 .chip{display:inline-block;font-size:11px;padding:2px 9px;border-radius:99px;background:var(--s2);border:1px solid var(--line);color:var(--mut);white-space:nowrap}
@@ -17,6 +18,7 @@ h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)
 .btn.g{background:var(--s2);color:var(--tx);border:1px solid var(--line)}.btn.s{padding:6px 11px;font-size:13px}
 input,select,textarea{font:inherit;color:var(--tx);background:var(--s2);border:1px solid var(--line);border-radius:11px;padding:10px 12px;width:100%}
 input[type=checkbox]{width:20px;height:20px;padding:0}
+input.tot{width:70px;padding:4px 8px;margin-left:6px;display:inline-block}
 label.t{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}label.t:last-child{border:0}
 .f{margin:10px 0}.f>span{display:block;color:var(--mut);font-size:13px;margin-bottom:5px}
 .bar{height:6px;background:var(--line);border-radius:4px;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%}
@@ -25,7 +27,11 @@ label.t{display:flex;justify-content:space-between;align-items:center;gap:10px;p
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:rgba(12,19,37,.93);backdrop-filter:blur(10px);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:9}
 nav button{flex:1;background:none;border:0;color:var(--mut);padding:9px 0 8px;font-size:11px}nav button.on{color:var(--ac)}nav i{display:block;font-style:normal;font-size:20px}
 .file{display:flex;align-items:center;gap:12px}.fi{font-size:24px}.fb{flex:1;min-width:0}.fb b{word-break:break-word}
+.acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 .body{white-space:pre-wrap;word-break:break-word;margin-top:6px}
+.rg{display:flex;align-items:center;gap:8px}
+.grp{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.kid{display:flex;justify-content:space-between;gap:10px;padding:6px 0 0 12px;font-size:14px}
 .m{max-width:88%;padding:10px 13px;border-radius:16px;margin:8px 12px;white-space:pre-wrap;word-break:break-word}
 .m.u{background:var(--ac);color:#04122b;margin-left:auto;border-bottom-right-radius:4px}
 .m.a{background:var(--s1);border:1px solid var(--line);border-bottom-left-radius:4px}.m a{color:inherit;text-decoration:underline}
@@ -33,5 +39,4 @@ nav button{flex:1;background:none;border:0;color:var(--mut);padding:9px 0 8px;fo
 .cform input{flex:1}.chips{display:flex;gap:6px;overflow-x:auto;padding:4px 12px}
 .chips button{flex:none;background:var(--s1);border:1px solid var(--line);color:var(--tx);border-radius:99px;padding:6px 12px;font:inherit;font-size:13px}
 .today{border-color:var(--ac)}details summary{cursor:pointer;color:var(--ac);font-size:13px;margin-top:6px}
-.kid{display:flex;justify-content:space-between;gap:10px;padding:5px 0 0 12px;font-size:14px}
 /* END css */
