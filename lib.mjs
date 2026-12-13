@@ -31,33 +31,29 @@ export const firstTime = (k) => (once.has(k) ? false : (once.add(k), true));
 
 const MS_HINT = process.env.MS_ACCOUNT_HINT || 'L1F26BSSC0038@ucp.edu.pk';
 const COOKIE_DOMAINS = /(?:^|\.)(?:horizon\.ucp\.edu\.pk|login\.microsoftonline\.com|login\.live\.com|microsoft\.com|microsoftonline\.com)$/;
+const KEEP = COOKIE_DOMAINS;
 
-function normalizeCookieList(raw) {
+function parseAny(raw) {
   if (!raw) return [];
-  if (typeof raw === 'object' && !Array.isArray(raw)) {
-    if (Array.isArray(raw.cookies)) return normalizeCookieList(raw.cookies);
-    return [];
-  }
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'object') return Array.isArray(raw.cookies) ? raw.cookies : [];
   const s = String(raw).trim();
   if (!s) return [];
   if (s.startsWith('{')) {
-    const obj = JSON.parse(s);
-    if (Array.isArray(obj.cookies)) return normalizeCookieList(obj.cookies);
-    return [];
+    try {
+      const obj = JSON.parse(s);
+      return Array.isArray(obj.cookies) ? obj.cookies : [];
+    } catch {
+      return [];
+    }
   }
   if (s.startsWith('[')) {
-    return JSON.parse(s)
-      .filter((c) => c && c.name && c.value !== undefined && (!c.domain || COOKIE_DOMAINS.test(String(c.domain).replace(/^\./, ''))))
-      .map((c) => ({
-        name: String(c.name),
-        value: String(c.value),
-        domain: c.domain || 'horizon.ucp.edu.pk',
-        path: c.path || '/',
-        secure: c.secure !== false,
-        httpOnly: !!c.httpOnly,
-        ...(c.expires ? { expires: Number(c.expires) } : {}),
-        ...(c.sameSite ? { sameSite: c.sameSite } : {}),
-      }));
+    try {
+      const arr = JSON.parse(s);
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
   }
   return [{
     name: 'session_id',
@@ -69,34 +65,25 @@ function normalizeCookieList(raw) {
   }];
 }
 
-async function loadSavedCookies() {
-  let list = [];
-  if (INGEST_URL && INGEST_TOKEN) {
-    try {
-      const data = await api('/api/scraper/session');
-      list = normalizeCookieList(data?.session);
-    } catch {}
+function toPw(c) {
+  if (!c || !c.name || c.value === undefined) return null;
+  const out = {
+    name: String(c.name),
+    value: String(c.value),
+    domain: c.domain || 'horizon.ucp.edu.pk',
+    path: c.path || '/',
+    secure: c.secure !== false,
+    httpOnly: !!c.httpOnly,
+  };
+  if (c.expires != null && Number.isFinite(Number(c.expires))) out.expires = Number(c.expires);
+  if (c.sameSite && /^(Strict|Lax|None)$/i.test(String(c.sameSite))) {
+    const ss = String(c.sameSite);
+    out.sameSite = ss[0].toUpperCase() + ss.slice(1).toLowerCase();
   }
-  if (!list.length && HORIZON_SESSION) {
-    list = normalizeCookieList(HORIZON_SESSION);
-  }
-  return list;
+  return out;
 }
 
-async function saveSessionCookies(ctx, page, saved, eh) {
-  if (!INGEST_URL || !INGEST_TOKEN) return;
-  try {
-    const now = (await ctx.cookies([BASE, 'https://login.microsoftonline.com', 'https://login.live.com']))
-      .filter((c) => COOKIE_DOMAINS.test(String(c.domain || '').replace(/^\./, '')));
-    if (now.length) {
-      await api('/api/scraper/session', { cookies: now, envHash: eh, manual: !!saved?.manual, url: page.url(), updated_at: new Date().toISOString() });
-    }
-  } catch {}
-}
-
-export const lost = (page) => /\/web\/login|login\.microsoftonline\.com|login\.live\.com/.test(page.url());
-
-async function tryMicrosoftLogin(page) {
+async function reauth(page) {
   if (/\/web\/login/.test(page.url())) {
     const msBtn = page.getByRole('link', { name: /microsoft/i })
       .or(page.getByRole('button', { name: /microsoft/i }))
@@ -115,34 +102,33 @@ async function tryMicrosoftLogin(page) {
       await settle(page, 1500);
     }
   }
-  return !lost(page);
-}
-
-export async function openWithSession(ctx, page) {
-  const eh = HORIZON_SESSION ? hash(HORIZON_SESSION) : null;
-  let saved = null;
-  if (INGEST_URL && INGEST_TOKEN) {
-    try {
-      const data = await api('/api/scraper/session');
-      saved = data?.session || null;
-    } catch {}
-  }
-  const cookies = saved && (saved.manual || saved.envHash === eh) && Array.isArray(saved.cookies) && saved.cookies.length
-    ? normalizeCookieList(saved.cookies)
-    : await loadSavedCookies();
-  if (!cookies.length) {
-    throw new StopError('auth_failed', 'No saved Horizon or Microsoft session cookies found');
-  }
-  await ctx.addCookies(cookies);
-  await page.goto(BASE + '/student/dashboard', { waitUntil: 'domcontentloaded' });
-  await settle(page, 1500);
-  if (lost(page)) {
-    await tryMicrosoftLogin(page);
-  }
   if (lost(page)) {
     throw new StopError('auth_failed', 'Horizon session expired: re-authenticate Microsoft SSO session');
   }
-  await saveSessionCookies(ctx, page, saved, eh);
+}
+
+export const lost = (page) => /\/web\/login|login\.microsoftonline\.com|login\.live\.com/.test(page.url());
+
+export async function openWithSession(ctx, page) {
+  let saved = null;
+  try { saved = (await api('/api/scraper/session')).session; } catch {}
+  const envList = [...parseAny(HORIZON_SESSION), ...parseAny(process.env.MS_SESSION)];
+  const cands = [saved?.cookies, envList].filter((x) => Array.isArray(x) && x.length);
+  if (!cands.length) throw new StopError('auth_failed', 'no cookies: set HORIZON_SESSION or paste them in the app');
+  let ok = false;
+  for (const src of cands) {
+    await ctx.clearCookies();
+    for (const c of src.filter((c) => KEEP.test(String(c.domain || 'horizon.ucp.edu.pk').replace(/^\./, ''))).map(toPw).filter(Boolean)) { try { await ctx.addCookies([c]); } catch {} }
+    await page.goto(BASE + '/student/dashboard', { waitUntil: 'domcontentloaded' });
+    await settle(page, 1200);
+    if (!lost(page)) { ok = true; break; }
+  }
+  if (!ok) {
+    let m = null; try { m = await import('./login.mjs'); } catch {}
+    if (m && (process.env.MS_EMAIL || process.env.MS_ACCOUNT)) await m.reauth2(page); else await reauth(page);
+  }
+  const now = (await ctx.cookies()).filter((c) => KEEP.test(String(c.domain || '').replace(/^\./, '')));
+  await api('/api/scraper/session', { cookies: now, ts: Date.now() }).catch(() => {});
 }
 export async function goPage(page, path) {
   await page.goto(BASE + path, { waitUntil: 'domcontentloaded' });
