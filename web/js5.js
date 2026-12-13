@@ -83,5 +83,9 @@ async function msLogin() { try { const j = await api('/api/email/login', {}); if
 async function msPoll() { try { const j = await api('/api/email/poll', {}); alert(j.ok ? 'Outlook connected ✓' : 'Not finished yet: ' + (j.msg || '')); } catch (e) { alert('Error: ' + e.message); } }
 async function confirmMail(id) { try { const j = await api('/api/email/confirm', { id }); if (j.sent) alert('Email sent ✓'); else if (j.link) { alert('Outlook is not connected, so I am opening a ready draft in Outlook.\n' + (j.msg || '')); window.open(j.link, '_blank'); } else alert(j.error || 'Could not send'); } catch (e) { alert('Error: ' + e.message); } }
 async function cancelMail(id) { await api('/api/email/cancel', { id }).catch(() => {}); S.chat.forEach((m) => { if (m.draft === id) delete m.draft; }); render(); }
+async function saveSession() {
+  const v = ($('#s_ck') || {}).value;
+  if (!v || v.length < 20) return alert('Paste the cookies first');
+  try { const j = await api('/api/session-set', { cookies: v }); alert(`Saved ${j.count} cookies. A check was started.`); } catch (e) { alert('Error: ' + e.message); }
+}
 // END js5
-  
