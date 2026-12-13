@@ -98,7 +98,7 @@ function attView() {
     return `<div class="card"><div class="row"><span>${esc(x.subject)}</span><b class="${pcol(p)}">${p}%</b></div><div class="bar"><i style="width:${Math.min(100, p)}%;background:var(--${pcol(p)})"></i></div>${n ? `<div class="sm bad">🚫 Absent ${n} time${n > 1 ? 's' : ''}</div>` : ''}${lg && lg.value.lines?.length ? `<details><summary>Entries</summary><div class="body sm">${lg.value.lines.slice(-30).map((l) => (/absent/i.test(l) ? `<span class="bad">${esc(l)}</span>` : esc(l))).join('\n')}</div></details>` : ''}</div>`;
   }).join('') || empty('No attendance yet.'));
 }
-{ const base = vHome; vHome = function () { const a = absences(); return base().replace('<h2>Today', (a.length ? `<h2>Absences</h2><div class="card">${a.slice(0, 4).map((x) => `<div class="sm bad">🚫 ${esc(strip(x.s))} · ${esc(x.d)}</div>`).join('')}</div>` : '') + '<h2>Today'); }; }
+{ const base = vHome; vHome = function () { const a = absences().filter((x) => Date.now() - Date.parse(x.d + 'T23:59:59') < 2 * 86400000); return base().replace('<h2>Today', (a.length ? `<h2>Recent absences</h2><div class="card">${a.slice(0, 4).map((x) => `<div class="sm bad">🚫 ${esc(strip(x.s))} · ${esc(x.d)}</div>`).join('')}</div>` : '') + '<h2>Today'); }; }
 function markInfo(subj, label, v, parent) {
   const c = v.cells || [], t5 = c.length >= 5 ? { total: num(c[1]), got: num(c[2]), avg: num(c[3]), p: num(c[4]) } : {};
   const p = t5.p ?? v.percent ?? num(v.obtained), total = t5.total ?? v.total ?? totalOf(subj, label, parent || v.parent);
