@@ -29,7 +29,6 @@ export const settle = async (page, ms = 1000) => { await page.waitForLoadState('
 export const vis = (page, text) => page.locator(`text="${text}" >> visible=true`).first();
 export const firstTime = (k) => (once.has(k) ? false : (once.add(k), true));
 
-const MS_HINT = process.env.MS_ACCOUNT_HINT || 'L1F26BSSC0038@ucp.edu.pk';
 const COOKIE_DOMAINS = /(?:^|\.)(?:horizon\.ucp\.edu\.pk|login\.microsoftonline\.com|login\.live\.com|microsoft\.com|microsoftonline\.com)$/;
 const KEEP = COOKIE_DOMAINS;
 
@@ -84,27 +83,19 @@ function toPw(c) {
 }
 
 async function reauth(page) {
-  if (/\/web\/login/.test(page.url())) {
-    const msBtn = page.getByRole('link', { name: /microsoft/i })
-      .or(page.getByRole('button', { name: /microsoft/i }))
-      .or(page.locator('a[href*="microsoft"], button:has-text("Microsoft"), a:has-text("Microsoft")'))
-      .first();
-    if (await msBtn.isVisible({ timeout: 2500 }).catch(() => false)) {
-      await msBtn.click().catch(() => {});
-      await settle(page, 1500);
-    }
+  await page.goto(BASE + '/web/login', { waitUntil: 'domcontentloaded' });
+  await page.getByText(/microsoft/i).first().click({ timeout: 8000 }).catch(() => {});
+  await page.waitForTimeout(3500);
+  if (/login\.microsoftonline\.com/.test(page.url())) {
+    const tile = page.getByText(new RegExp(process.env.MS_ACCOUNT || 'l1f26bssc0038', 'i')).first();
+    if (await tile.isVisible().catch(() => false)) { await tile.click().catch(() => {}); await page.waitForTimeout(3500); }
+    if (/stay signed in/i.test(await bodyText(page).catch(() => ''))) await page.locator('#idSIButton9').click().catch(() => {});
+    await page.waitForURL(/horizon\.ucp\.edu\.pk/, { timeout: 20000 }).catch(() => {});
   }
-  if (/login\.microsoftonline\.com|login\.live\.com/.test(page.url())) {
-    const tile = page.locator(`[data-test-id*="${MS_HINT}" i], div:has-text("${MS_HINT}"), button:has-text("${MS_HINT}"), text="${MS_HINT}"`).first();
-    if (await tile.isVisible({ timeout: 3500 }).catch(() => false)) {
-      await tile.click().catch(() => {});
-      await page.waitForURL(/horizon\.ucp\.edu\.pk/, { timeout: 15000 }).catch(() => {});
-      await settle(page, 1500);
-    }
-  }
-  if (lost(page)) {
-    throw new StopError('auth_failed', 'Horizon session expired: re-authenticate Microsoft SSO session');
-  }
+  await settle(page, 1500);
+  await page.goto(BASE + '/student/dashboard', { waitUntil: 'domcontentloaded' });
+  await settle(page, 1000);
+  if (lost(page)) { const u = new URL(page.url()), t = (await bodyText(page).catch(() => '')).replace(/\s+/g, ' ').slice(0, 140); throw new StopError('auth_failed', `Silent re-login failed at ${u.host}${u.pathname.slice(0, 30)} :: ${t}`); }
 }
 
 export const lost = (page) => /\/web\/login|login\.microsoftonline\.com|login\.live\.com/.test(page.url());
