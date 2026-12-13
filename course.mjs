@@ -65,61 +65,23 @@ async function scrapeMaterial(page, subject, links) {
   }
 }
 
-const norm = (s) => String(s || '').toLowerCase().replace(/assignments?/g, 'assignment').replace(/quizzes/g, 'quiz').replace(/[^a-z0-9]/g, '');
-const hit = (c, key) => { const n = norm(c); return n === key || (n.length > key.length && n.startsWith(key) && !/\d/.test(n[key.length])); };
-function kvStats(label, lines, labels) {
-  const key = norm(label), i = lines.findIndex((l) => hit(l.split(/[:\t]/)[0], key));
-  if (i < 0) return null;
-  let j = lines.slice(i + 1).findIndex((l) => labels.has(norm(l.split(/[:\t]/)[0]))); j = j < 0 ? 9 : Math.min(j, 9);
-  const blk = lines.slice(i, i + 1 + j).join(' | '), out = {};
-  let m = blk.match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/); if (m) { out.got = +m[1]; out.total = +m[2]; }
-  m = blk.match(/total[^\d|]*(\d+(?:\.\d+)?)/i); if (m && out.total == null) out.total = +m[1];
-  m = blk.match(/(?:obtained|your marks|score)[^\d|]*(\d+(?:\.\d+)?)/i); if (m && out.got == null) out.got = +m[1];
-  m = blk.match(/(?:avg|average|mean)[^\d|]*(\d+(?:\.\d+)?)/i); if (m) out.avg = +m[1];
-  return Object.keys(out).length ? out : null;
-}
-function stats(label, tables, lines, labels) {
-  const key = norm(label); let got = null, total = null, avg = null, ap = false;
-  for (const t of tables) for (const r of t.rows) {
-    if (!r.cells.some((c) => hit(c, key))) continue;
-    t.headers.forEach((h, i) => {
-      const v = num(r.cells[i]); if (v == null) return;
-      if (/avg|average|mean/i.test(h)) { avg = v; if (/%|percent/i.test(h) || /%/.test(r.cells[i])) ap = true; }
-      else if (/percent|%|weight/i.test(h)) return;
-      else if (/total|max|out of/i.test(h)) total = v;
-      else if (/obtain|score|got|achiev|^marks?$/i.test(h.trim())) got = v;
-    });
-    for (const c of r.cells) { const m = c.match(/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/); if (m) { got = +m[1]; total = +m[2]; } }
-  }
-  const k = kvStats(label, lines, labels);
-  if (k) { got ??= k.got ?? null; total ??= k.total ?? null; avg ??= k.avg ?? null; }
-  return got != null || total != null || avg != null ? { got, total, avg, ap } : null;
-}
-async function scrapeGradebook(page, links, subject, enrich) {
+async function scrapeGradebook(page, links, subject) {
   await openTab(page, links, 'Grade Book');
   const rows = page.locator('table tbody tr');
   const firstCol = await rows.evaluateAll((trs) => trs.map((tr) => tr.querySelector('td')?.innerText.trim() || ''));
   for (const f of firstCol.filter((x) => /\d+(\.\d+)?\s*%/.test(x))) await rows.filter({ hasText: f.split('\n')[0] }).first().locator('td').first().click({ timeout: 3000 }).catch(() => {});
   await page.waitForTimeout(700);
   const data = await rows.evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll('td,th')].map((td) => td.innerText.trim())));
-  const lines = await linesOf(page), tables = [...enrich, ...(await readTables(page))];
-  if (firstTime('gb')) notes.push(`GB-SAMPLE ${JSON.stringify(lines.slice(0, 30)).slice(0, 600)}`);
-  const lab = (c) => c[0].replace(/\s*\d+(\.\d+)?\s*%\s*$/, '').replace(/\s+/g, ' ').trim();
-  const labels = new Set(data.filter((c) => c.length > 1).map((c) => norm(lab(c))));
-  let parent = null, seq = 0;
+  let parent = null, seq = 0, col = null;
   for (const cells of data) {
     if (cells.length < 2 || /^Assessment Type/i.test(cells[0])) continue;
-    if (/^Assessment$/i.test(cells[0]) && /percentage/i.test(cells[cells.length - 1])) continue;
-    const w = cells[0].match(/(\d+(\.\d+)?)\s*%\s*$/), label = lab(cells), weight = w ? w[1] : null, obtained = cells[cells.length - 1];
-    let percent = num(obtained), got = null, total = null, avg = null, avgPct = false, derived = false;
+    if (/^Assessment$/i.test(cells[0])) { const f = (re) => cells.findIndex((c) => re.test(c)); col = { max: f(/max/i), got: f(/obtain/i), avg: f(/average/i), pct: f(/percent/i) }; continue; }
+    const w = cells[0].match(/(\d+(\.\d+)?)\s*%\s*$/), label = cells[0].replace(/\s*\d+(\.\d+)?\s*%\s*$/, '').replace(/\s+/g, ' ').trim(), weight = w ? w[1] : null;
+    let obtained = cells[cells.length - 1], got = null, total = null, avg = null;
     if (weight) parent = label;
-    else {
-      const s = stats(label, tables, lines, labels);
-      if (s) { got = s.got; total = s.total; avg = s.avg; avgPct = s.ap || (s.avg != null && s.total != null && s.avg > s.total); }
-      if (total != null && got == null && percent != null) { got = Math.round(percent * total) / 100; derived = true; }
-      if (got != null && total && percent == null) percent = Math.round((got / total) * 10000) / 100;
-    }
-    add('marks', subject, label, { obtained, weight, cells, percent, parent: weight ? null : parent, got, total, derived, avg, avgPct }, seq++, { p: nr(obtained), w: weight });
+    else if (col && col.max >= 0) { total = num(cells[col.max]); got = num(cells[col.got]); avg = num(cells[col.avg]); if (col.pct >= 0) obtained = cells[col.pct]; }
+    else if (cells.length >= 5) { total = num(cells[1]); got = num(cells[2]); avg = num(cells[3]); }
+    add('marks', subject, label, { obtained, weight, cells, percent: num(obtained), parent: weight ? null : parent, got, total, avg, avgPct: false, derived: false }, seq++, { p: nr(obtained), w: weight });
   }
 }
 
@@ -146,9 +108,9 @@ export async function scrapeCourses(page, ctx, wanted) {
       const step = async (k, fn) => { try { return await fn(); } catch (e) { if (e instanceof StopError) throw e; ok[k] = false; notes.push(`${k} ${c.code}: ${String(e.message).slice(0, 100)}`); return null; } };
       await step('announcement', () => scrapeAnnouncements(p, links, subject));
       await step('outline', () => scrapeRows(p, links, subject, 'Course Outline', 'outline', true));
-      const a = await step('assessment', () => scrapeRows(p, links, subject, 'Assessments', 'assessment'));
-      const s = await step('assessment', () => scrapeRows(p, links, subject, 'Submission', 'submission'));
-      await step('marks', () => scrapeGradebook(p, links, subject, [...(a || []), ...(s || [])]));
+      await step('assessment', () => scrapeRows(p, links, subject, 'Assessments', 'assessment'));
+      await step('assessment', () => scrapeRows(p, links, subject, 'Submission', 'submission'));
+      await step('marks', () => scrapeGradebook(p, links, subject));
     } catch (e) {
       if (e instanceof StopError) throw e;
       Object.keys(ok).forEach((k) => (ok[k] = false));
@@ -165,3 +127,4 @@ export async function scrapeCourses(page, ctx, wanted) {
   if (ok.assessment) okKinds.add('submission');
 }
 // END course
+                                                                                                                           
