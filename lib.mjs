@@ -83,13 +83,13 @@ async function loadSavedCookies() {
   return list;
 }
 
-async function saveSessionCookies(ctx, page) {
+async function saveSessionCookies(ctx, page, saved, eh) {
   if (!INGEST_URL || !INGEST_TOKEN) return;
   try {
-    const cookies = (await ctx.cookies([BASE, 'https://login.microsoftonline.com', 'https://login.live.com']))
+    const now = (await ctx.cookies([BASE, 'https://login.microsoftonline.com', 'https://login.live.com']))
       .filter((c) => COOKIE_DOMAINS.test(String(c.domain || '').replace(/^\./, '')));
-    if (cookies.length) {
-      await api('/api/scraper/session', { cookies, url: page.url(), updated_at: new Date().toISOString() });
+    if (now.length) {
+      await api('/api/scraper/session', { cookies: now, envHash: eh, manual: !!saved?.manual, url: page.url(), updated_at: new Date().toISOString() });
     }
   } catch {}
 }
@@ -119,7 +119,17 @@ async function tryMicrosoftLogin(page) {
 }
 
 export async function openWithSession(ctx, page) {
-  const cookies = await loadSavedCookies();
+  const eh = HORIZON_SESSION ? hash(HORIZON_SESSION) : null;
+  let saved = null;
+  if (INGEST_URL && INGEST_TOKEN) {
+    try {
+      const data = await api('/api/scraper/session');
+      saved = data?.session || null;
+    } catch {}
+  }
+  const cookies = saved && (saved.manual || saved.envHash === eh) && Array.isArray(saved.cookies) && saved.cookies.length
+    ? normalizeCookieList(saved.cookies)
+    : await loadSavedCookies();
   if (!cookies.length) {
     throw new StopError('auth_failed', 'No saved Horizon or Microsoft session cookies found');
   }
@@ -132,7 +142,7 @@ export async function openWithSession(ctx, page) {
   if (lost(page)) {
     throw new StopError('auth_failed', 'Horizon session expired: re-authenticate Microsoft SSO session');
   }
-  await saveSessionCookies(ctx, page);
+  await saveSessionCookies(ctx, page, saved, eh);
 }
 export async function goPage(page, path) {
   await page.goto(BASE + path, { waitUntil: 'domcontentloaded' });
