@@ -62,7 +62,7 @@ function vHome() {
   const stale = r && ok && im && Date.now() - new Date(r.started_at) > im * 60000 * 2.5;
   const stat = !r ? '<b class="mut">No checks yet</b>' : ok ? '<b class="ok">● Monitoring OK</b>' : `<b class="bad">● ${esc(r.status)}</b>`;
   const dl = xDeadlines().slice(0, 4), ex = xExams(), an = sortedBy(by('announcement').filter(xActive), 'last_changed'), e0 = ex[0] && (ex[0].value.row || {});
-  return `<div class="card hero"><div class="row"><div>${stat}<div class="sm mut">${r ? 'Last check ' + ago(r.started_at) : ''} ${ints ? '· ' + ints : ''}</div></div><button class="btn s" onclick="checkNow()">Check now</button></div>${S.set?.monitoring_paused ? '<div class="sm warn" style="margin-top:6px">Monitoring is paused.</div>' : ''}${stale ? '<div class="sm warn" style="margin-top:6px">No recent check. Tap Check now.</div>' : ''}${r && !ok ? '<div class="sm bad" style="margin-top:6px">Login expired. Details: More → Settings → Diagnostics.</div>' : ''}</div>
+  return `<div class="card hero"><div class="row"><div>${stat}<div class="sm mut">${r ? 'Last check ' + ago(r.started_at) : ''} ${ints ? '· ' + ints : ''}</div></div><button class="btn s" onclick="checkNow()">Check now</button></div>${S.set?.monitoring_paused ? '<div class="sm warn" style="margin-top:6px">Monitoring is paused.</div>' : ''}${stale ? '<div class="sm warn" style="margin-top:6px">No recent check. Tap Check now.</div>' : ''}${r && !ok ? `<div class="sm bad" style="margin-top:6px">${esc(r.status)}: ${esc((r.details || '').split(' | ')[0].slice(0, 160))}</div>` : ''}</div>
   <div class="grid"><div class="card"><div class="mut sm">Attendance avg</div><div class="big ${avg != null ? pcol(avg) : ''}">${avg != null ? f2(avg) + '%' : '—'}</div></div><div class="card"><div class="mut sm">GPA estimate</div><div class="big">${g ? g.v.toFixed(2) : '—'}</div></div><div class="card"><div class="mut sm">Upcoming exams</div><div class="big">${ex.length}</div></div><div class="card"><div class="mut sm">Active announcements</div><div class="big">${an.length}</div></div></div>
   <h2>Today · ${today}</h2>${cls.length ? cls.map(classCard).join('') : empty('No classes today.')}
   ${e0 ? `<h2>Next exam</h2><div class="card"><b>${esc(e0.Class || ex[0].label)}</b><div class="sm mut">${esc(e0.Date)} · ${esc(e0.Time || '')} · ${esc(e0.Venue || '')}</div></div>` : ''}
@@ -107,4 +107,3 @@ function markInfo(subj, label, v, parent) {
   return { p, total, got, avg: t5.avg ?? v.avg ?? null, avgPct: false };
 }
 // END js6
-    
