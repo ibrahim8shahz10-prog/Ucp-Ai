@@ -1,4 +1,4 @@
-import { add, goPage, bodyText, linesOf, dump, contentLines, readTables } from './lib.mjs';
+import { add, goPage, bodyText, linesOf, dump, contentLines, readTables, notes } from './lib.mjs';
 
 const A = /^(.*?)\s*Attendance:\s*([\d.]+)\s*%/i;
 const parseAtt = (lines) => lines.map((l, i) => { const m = l.match(A); return m ? { i, subject: (m[1] || lines[i - 1] || '').trim(), pct: parseFloat(m[2]) } : null; }).filter(Boolean);
@@ -24,33 +24,33 @@ export async function scrapeAttendance(page) {
 
 export async function scrapeTimetable(page) {
   await goPage(page, '/student/class/schedule');
-  await page.waitForFunction(() => /\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
-  const blocks = await page.evaluate(() => {
-    const T = /^\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}/, D = /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i, TT = /\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}/g;
-    const own = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(' ').trim();
-    const all = [...document.body.querySelectorAll('*')];
-    const days = all.filter((e) => { const o = own(e); return o.length < 24 && D.test(o); }).map((e) => ({ e, d: own(e).match(D)[1] }));
+  const TM = /^(\d{1,2}:\d{2})\s*(?:-|–|—|to)\s*(\d{1,2}:\d{2})\s*(.*)$/, DAY = /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
+  const grab = async () => {
     const out = [];
-    for (const el of all) {
-      if (!T.test(own(el))) continue;
-      let card = el;
-      while (card.parentElement && card.parentElement !== document.body) { const p = card.parentElement; if (((p.innerText || '').match(TT) || []).length > 1) break; card = p; }
-      let day = null; for (const x of days) if (x.e.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) day = x.d;
-      out.push({ day, lines: (card.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean) });
+    for (const f of page.frames()) {
+      try { out.push(...(await f.evaluate(() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), a = []; let n; while ((n = w.nextNode())) { const p = n.parentElement; if (p && /^(SCRIPT|STYLE|NOSCRIPT)$/.test(p.tagName)) continue; const t = n.textContent.replace(/\s+/g, ' ').trim(); if (t) a.push(t); } return a; }))); } catch {}
     }
     return out;
-  });
-  let seq = 0; const seen = new Set();
-  for (const b of blocks) {
-    const ti = b.lines.findIndex((l) => /^\d{1,2}:\d{2}\s*[-–—]/.test(l)); if (ti < 0 || !b.day) continue;
-    const tm = b.lines[ti].match(/^(\d{1,2}:\d{2})\s*[-–—]\s*(\d{1,2}:\d{2})/), lines = b.lines.slice(ti + 1);
-    const day = b.day[0].toUpperCase() + b.day.slice(1).toLowerCase(), start = tm[1].padStart(5, '0'), end = tm[2].padStart(5, '0'), k = day + start + lines.join('~');
-    if (seen.has(k)) continue; seen.add(k);
-    const ci = lines.findIndex((l) => /^[A-Z]{2,4}\d{2,3}-/.test(l));
-    const subject = ci > 0 ? lines[ci - 1] : lines.find((l) => !/^(room|makeup)/i.test(l)) || 'Class';
-    add('timetable', subject, `${day} ${start}`, { day, start, end, lines, makeup: lines.some((l) => /makeup/i.test(l)) }, seq++);
+  };
+  let nodes = [];
+  for (let i = 0; i < 8; i++) { nodes = await grab(); if (nodes.some((t) => TM.test(t))) break; await page.waitForTimeout(2500); }
+  let day = null, cur = null, seq = 0;
+  const flush = () => {
+    if (!cur) return;
+    const ci = cur.lines.findIndex((l) => /^[A-Z]{2,4}\d{2,3}-/.test(l));
+    const subject = ci > 0 ? cur.lines[ci - 1] : cur.lines.find((l) => !/^(room|makeup)/i.test(l)) || 'Class';
+    add('timetable', subject, `${cur.day} ${cur.start}`, { day: cur.day, start: cur.start, end: cur.end, lines: cur.lines, makeup: cur.lines.some((l) => /makeup/i.test(l)) }, seq++);
+    cur = null;
+  };
+  for (const t of nodes) {
+    const d = t.length < 24 && t.match(DAY);
+    if (d) { flush(); day = d[1][0].toUpperCase() + d[1].slice(1).toLowerCase(); continue; }
+    const m = t.match(TM);
+    if (m && day) { flush(); cur = { day, start: m[1].padStart(5, '0'), end: m[2].padStart(5, '0'), lines: m[3] ? [m[3]] : [] }; continue; }
+    if (cur) cur.lines.push(t);
   }
-  if (!seq) { await dump(page, 'timetable'); throw new Error('no timetable blocks'); }
+  flush();
+  if (!seq) { notes.push(`TT-DEBUG frames=${page.frames().length} nodes=${nodes.length} sample=${JSON.stringify(nodes.slice(0, 25)).slice(0, 500)}`); throw new Error('no timetable blocks'); }
 }
 
 export async function scrapeNotifications(page) {
