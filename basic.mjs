@@ -25,25 +25,31 @@ export async function scrapeAttendance(page) {
 export async function scrapeTimetable(page) {
   await goPage(page, '/student/class/schedule');
   await page.waitForFunction(() => /\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}/.test(document.body.innerText), null, { timeout: 15000 }).catch(() => {});
-  const lines = await linesOf(page);
-  const DAY = /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
-  const TIME = /^(\d{1,2}:\d{2})\s*(?:-|–|—|to)\s*(\d{1,2}:\d{2})/i;
-  let day = null, cur = null, seq = 0;
-  const flush = () => {
-    if (!cur) return;
-    const ci = cur.lines.findIndex((l) => /^[A-Z]{2,4}\d{2,3}-/.test(l));
-    const subject = ci > 0 ? cur.lines[ci - 1] : cur.lines.find((l) => !/^(room|makeup)/i.test(l)) || 'Class';
-    add('timetable', subject, `${cur.day} ${cur.start}`, { day: cur.day, start: cur.start, end: cur.end, lines: cur.lines, makeup: cur.lines.some((l) => /makeup/i.test(l)) }, seq++);
-    cur = null;
-  };
-  for (const l of lines) {
-    const d = l.length < 24 && l.match(DAY);
-    if (d) { flush(); day = d[1][0].toUpperCase() + d[1].slice(1).toLowerCase(); continue; }
-    const tm = l.match(TIME);
-    if (tm && day) { flush(); cur = { day, start: tm[1].padStart(5, '0'), end: tm[2].padStart(5, '0'), lines: [] }; continue; }
-    if (cur) cur.lines.push(l);
+  const blocks = await page.evaluate(() => {
+    const T = /^\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}/, D = /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i, TT = /\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}/g;
+    const own = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(' ').trim();
+    const all = [...document.body.querySelectorAll('*')];
+    const days = all.filter((e) => { const o = own(e); return o.length < 24 && D.test(o); }).map((e) => ({ e, d: own(e).match(D)[1] }));
+    const out = [];
+    for (const el of all) {
+      if (!T.test(own(el))) continue;
+      let card = el;
+      while (card.parentElement && card.parentElement !== document.body) { const p = card.parentElement; if (((p.innerText || '').match(TT) || []).length > 1) break; card = p; }
+      let day = null; for (const x of days) if (x.e.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) day = x.d;
+      out.push({ day, lines: (card.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean) });
+    }
+    return out;
+  });
+  let seq = 0; const seen = new Set();
+  for (const b of blocks) {
+    const ti = b.lines.findIndex((l) => /^\d{1,2}:\d{2}\s*[-–—]/.test(l)); if (ti < 0 || !b.day) continue;
+    const tm = b.lines[ti].match(/^(\d{1,2}:\d{2})\s*[-–—]\s*(\d{1,2}:\d{2})/), lines = b.lines.slice(ti + 1);
+    const day = b.day[0].toUpperCase() + b.day.slice(1).toLowerCase(), start = tm[1].padStart(5, '0'), end = tm[2].padStart(5, '0'), k = day + start + lines.join('~');
+    if (seen.has(k)) continue; seen.add(k);
+    const ci = lines.findIndex((l) => /^[A-Z]{2,4}\d{2,3}-/.test(l));
+    const subject = ci > 0 ? lines[ci - 1] : lines.find((l) => !/^(room|makeup)/i.test(l)) || 'Class';
+    add('timetable', subject, `${day} ${start}`, { day, start, end, lines, makeup: lines.some((l) => /makeup/i.test(l)) }, seq++);
   }
-  flush();
   if (!seq) { await dump(page, 'timetable'); throw new Error('no timetable blocks'); }
 }
 
