@@ -15,7 +15,7 @@ const when = (d) => d ? new Date(d).toLocaleString('en-GB', { timeZone: tzone(),
 const ago = (d) => { const m = Math.round((Date.now() - new Date(d)) / 60000); return m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; };
 const pcol = (p) => p >= 85 ? 'ok' : p >= 75 ? 'warn' : 'bad';
 const gradeOf = (p) => SCALE.find(([m]) => p >= m);
-const linkify = (t) => esc(t).replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+const linkify = (t) => esc(t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)])/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
 const kv = (v) => Object.entries(v.row || {}).map(([k, x]) => `<div class="sm"><span class="mut">${esc(k)}:</span> ${esc(x)}</div>`).join('');
 const empty = (t) => `<div class="card mut">${esc(t)}</div>`;
 
@@ -89,4 +89,3 @@ function annActive(r) {
 }
 const exams = () => by('datesheet').filter((r) => { const d = Date.parse(`${(r.value.row || {}).Date}T23:59:00`); return d && d > Date.now(); }).sort((a, b) => String((a.value.row || {}).Date).localeCompare(String((b.value.row || {}).Date)));
 // END js1
-                          
