@@ -21,7 +21,7 @@ function marksHTML(subj) {
   const head = `<div class="row"><div><b>${esc(strip(subj))}</b><div class="sm mut">${m.pct != null ? `${f2(m.e)} of ${f2(m.w)} course marks so far` : 'Waiting for marks'}</div></div>${m.pct != null ? `<div class="rg">${ring(m.pct)}<span class="chip ${pcol(m.pct)}">${gradeOf(m.pct)[2]}</span></div>` : ''}</div>`;
   const grp = (x) => {
     const h = x.head, top = h ? `<div class="row"><b>${esc(h.label)} <span class="mut sm">· ${esc(h.value.weight)}% of course</span></b><b>${esc(h.value.obtained)}%</b></div>` : '';
-    const kids = x.kids.map((k) => { const mi = markInfo(subj, k.label, k.value, h?.label); return `<div class="kid" data-s="${esc(subj)}" data-l="${esc(k.label)}" data-p="${esc(h?.label || '')}" onclick="askTotal(this)"><span>${esc(k.label)}</span><span><b>${markTxt(mi)}</b>${mi.total != null && mi.p != null ? ` <span class="mut sm">${f2(mi.p)}%</span>` : ' <span class="chip">tap: set total</span>'}</span></div>`; }).join('');
+    const kids = x.kids.map((k) => { const mi = markInfo(subj, k.label, k.value, h?.label), av = avgW(mi); return `<div class="kid" data-s="${esc(subj)}" data-l="${esc(k.label)}" data-p="${esc(h?.label || '')}" onclick="askTotal(this)"><span>${esc(k.label)}${av ? `<div class="sm mut">Class avg ${av}</div>` : ''}</span><span><b>${markTxt(mi)}</b>${mi.total != null && mi.p != null ? ` <span class="mut sm">${f2(mi.p)}%</span>` : ' <span class="chip">tap: set total</span>'}</span></div>`; }).join('');
     return `<div class="grp">${top}${kids}</div>`;
   };
   return `<div class="card">${head}${m.groups.map(grp).join('')}</div>`;
@@ -82,4 +82,26 @@ function vMore() {
   else body = vSettings();
   return seg(tabs, S.more, 'setMore') + body;
 }
+
+const kidsLine = 'see below';
+function markInfo(subj, label, v, parent) {
+  const p = v.percent ?? num(v.obtained), total = v.total ?? totalOf(subj, label, parent || v.parent); let got = v.got;
+  if (total != null && got == null && p != null) got = Math.round(p * total) / 100;
+  return { p, total, got, avg: v.avg ?? null, avgPct: !!v.avgPct };
+}
+const avgW = (m) => (m.avg == null ? '' : m.total != null && !m.avgPct && m.avg <= m.total ? `${f2(m.avg)}/${f2(m.total)}` : `${f2(m.avg)}%`);
+function absences() {
+  const out = [];
+  by('attendance_log').forEach((r) => (r.value.lines || []).forEach((l) => { const m = l.match(/(\d{4}-\d{2}-\d{2})\s+Absent/i); if (m) out.push({ s: r.subject, d: m[1] }); }));
+  return out.sort((a, b) => b.d.localeCompare(a.d));
+}
+function attView() {
+  const abs = absences();
+  const top = abs.length ? `<div class="card"><b class="bad">🚫 ${abs.length} absence${abs.length > 1 ? 's' : ''} recorded</b>${abs.slice(0, 8).map((a) => `<div class="sm">${esc(strip(a.s))} · ${esc(a.d)}</div>`).join('')}</div>` : '';
+  return top + (by('attendance').sort((a, b) => a.value.percent - b.value.percent).map((x) => {
+    const lg = by('attendance_log').find((l) => l.subject === x.subject), p = x.value.percent, n = abs.filter((a) => a.s === x.subject).length;
+    return `<div class="card"><div class="row"><span>${esc(x.subject)}</span><b class="${pcol(p)}">${p}%</b></div><div class="bar"><i style="width:${Math.min(100, p)}%;background:var(--${pcol(p)})"></i></div>${n ? `<div class="sm bad">🚫 Absent ${n} time${n > 1 ? 's' : ''}</div>` : ''}${lg && lg.value.lines?.length ? `<details><summary>Entries</summary><div class="body sm">${lg.value.lines.slice(-30).map((l) => (/absent/i.test(l) ? `<span class="bad">${esc(l)}</span>` : esc(l))).join('\n')}</div></details>` : ''}</div>`;
+  }).join('') || empty('No attendance yet.'));
+}
+{ const base = vHome; vHome = function () { const a = absences(); return base().replace('<h2>Today', (a.length ? `<h2>Absences</h2><div class="card">${a.slice(0, 4).map((x) => `<div class="sm bad">🚫 ${esc(strip(x.s))} · ${esc(x.d)}</div>`).join('')}</div>` : '') + '<h2>Today'); }; }
 // END js6
