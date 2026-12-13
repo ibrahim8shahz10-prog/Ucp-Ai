@@ -84,11 +84,6 @@ function vMore() {
 }
 
 const kidsLine = 'see below';
-function markInfo(subj, label, v, parent) {
-  const p = v.percent ?? num(v.obtained), total = v.total ?? totalOf(subj, label, parent || v.parent); let got = v.got;
-  if (total != null && got == null && p != null) got = Math.round(p * total) / 100;
-  return { p, total, got, avg: v.avg ?? null, avgPct: !!v.avgPct };
-}
 const avgW = (m) => (m.avg == null ? '' : m.total != null && !m.avgPct && m.avg <= m.total ? `${f2(m.avg)}/${f2(m.total)}` : `${f2(m.avg)}%`);
 function absences() {
   const out = [];
@@ -104,4 +99,12 @@ function attView() {
   }).join('') || empty('No attendance yet.'));
 }
 { const base = vHome; vHome = function () { const a = absences(); return base().replace('<h2>Today', (a.length ? `<h2>Absences</h2><div class="card">${a.slice(0, 4).map((x) => `<div class="sm bad">🚫 ${esc(strip(x.s))} · ${esc(x.d)}</div>`).join('')}</div>` : '') + '<h2>Today'); }; }
+function markInfo(subj, label, v, parent) {
+  const c = v.cells || [], t5 = c.length >= 5 ? { total: num(c[1]), got: num(c[2]), avg: num(c[3]), p: num(c[4]) } : {};
+  const p = t5.p ?? v.percent ?? num(v.obtained), total = t5.total ?? v.total ?? totalOf(subj, label, parent || v.parent);
+  let got = t5.got ?? v.got;
+  if (total != null && got == null && p != null) got = Math.round(p * total) / 100;
+  return { p, total, got, avg: t5.avg ?? v.avg ?? null, avgPct: false };
+}
 // END js6
+    
