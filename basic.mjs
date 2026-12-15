@@ -24,33 +24,31 @@ export async function scrapeAttendance(page) {
 
 export async function scrapeTimetable(page) {
   await goPage(page, '/student/class/schedule');
-  const TM = /^(\d{1,2}:\d{2})\s*(?:-|–|—|to)\s*(\d{1,2}:\d{2})\s*(.*)$/, DAY = /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
-  const grab = async () => {
-    const out = [];
-    for (const f of page.frames()) {
-      try { out.push(...(await f.evaluate(() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), a = []; let n; while ((n = w.nextNode())) { const p = n.parentElement; if (p && /^(SCRIPT|STYLE|NOSCRIPT)$/.test(p.tagName)) continue; const t = n.textContent.replace(/\s+/g, ' ').trim(); if (t) a.push(t); } return a; }))); } catch {}
-    }
-    return out;
-  };
-  let nodes = [];
-  for (let i = 0; i < 8; i++) { nodes = await grab(); if (nodes.some((t) => TM.test(t))) break; await page.waitForTimeout(2500); }
-  let day = null, cur = null, seq = 0;
-  const flush = () => {
-    if (!cur) return;
-    const ci = cur.lines.findIndex((l) => /^[A-Z]{2,4}\d{2,3}-/.test(l));
-    const subject = ci > 0 ? cur.lines[ci - 1] : cur.lines.find((l) => !/^(room|makeup)/i.test(l)) || 'Class';
-    add('timetable', subject, `${cur.day} ${cur.start}`, { day: cur.day, start: cur.start, end: cur.end, lines: cur.lines, makeup: cur.lines.some((l) => /makeup/i.test(l)) }, seq++);
-    cur = null;
-  };
-  for (const t of nodes) {
-    const d = t.length < 24 && t.match(DAY);
-    if (d) { flush(); day = d[1][0].toUpperCase() + d[1].slice(1).toLowerCase(); continue; }
-    const m = t.match(TM);
-    if (m && day) { flush(); cur = { day, start: m[1].padStart(5, '0'), end: m[2].padStart(5, '0'), lines: m[3] ? [m[3]] : [] }; continue; }
-    if (cur) cur.lines.push(t);
+  const TIMES = /\d{1,2}:\d{2}\s*(?:Hrs\.?)?\s*(?:-|–|—|to)\s*\d{1,2}:\d{2}/i;
+  let text = '';
+  for (let i = 0; i < 8; i++) {
+    let html = '';
+    for (const f of page.frames()) { try { html += '\n' + (await f.evaluate(() => document.documentElement.outerHTML)); } catch {} }
+    text = html.replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, ' ').replace(/<\/?(div|p|br|li|tr|td|th|h\d|section|article|table|ul|ol)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#?\w+;/g, ' ').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+    if (TIMES.test(text)) break;
+    await page.waitForTimeout(2500);
   }
-  flush();
-  if (!seq) { notes.push(`TT-DEBUG frames=${page.frames().length} nodes=${nodes.length} sample=${JSON.stringify(nodes.slice(0, 25)).slice(0, 500)}`); throw new Error('no timetable blocks'); }
+  const re = /(?:^|\n)(?:\S{0,12} )?(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)(?: \S{0,12})?(?=\n|$)|(\d{1,2}:\d{2})(?:\s|-|–|—|to|Hrs\.?)*(\d{1,2}:\d{2})/gi;
+  const ev = []; let m;
+  while ((m = re.exec(text))) ev.push(m[1] ? { d: m[1], at: m.index, end: m.index + m[0].length } : { s: m[2], e: m[3], at: m.index, end: m.index + m[0].length });
+  let day = null, seq = 0; const seen = new Set();
+  ev.forEach((x, i) => {
+    if (x.d) { day = x.d[0].toUpperCase() + x.d.slice(1).toLowerCase(); return; }
+    if (!day) return;
+    const stop = ev[i + 1] ? ev[i + 1].at : text.length;
+    const lines = text.slice(x.end, stop).split('\n').map((l) => l.trim()).filter((l) => l && !/^(-|–|—|Hrs\.?)$/i.test(l)).slice(0, 6);
+    const start = x.s.padStart(5, '0'), end = x.e.padStart(5, '0'), k = day + start + lines.join('~');
+    if (seen.has(k)) return; seen.add(k);
+    const ci = lines.findIndex((l) => /^[A-Z]{2,4}\d{2,3}-/.test(l));
+    const subject = ci > 0 ? lines[ci - 1] : lines.find((l) => !/^(room|makeup)/i.test(l)) || 'Class';
+    add('timetable', subject, `${day} ${start}`, { day, start, end, lines, makeup: lines.some((l) => /makeup/i.test(l)) }, seq++);
+  });
+  if (!seq) { notes.push(`TT-DEBUG url=${page.url()} len=${text.length} events=${ev.length} text=${text.slice(0, 500).replace(/\n/g, ' | ')}`); throw new Error('no timetable blocks'); }
 }
 
 export async function scrapeNotifications(page) {
