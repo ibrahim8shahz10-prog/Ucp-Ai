@@ -22,33 +22,69 @@ export async function scrapeAttendance(page) {
   } catch {}
 }
 
-export async function scrapeTimetable(page) {
-  await goPage(page, '/student/class/schedule');
-  const TIMES = /\d{1,2}:\d{2}\s*(?:Hrs\.?)?\s*(?:-|–|—|to)\s*\d{1,2}:\d{2}/i;
-  let text = '';
-  for (let i = 0; i < 8; i++) {
-    let html = '';
-    for (const f of page.frames()) { try { html += '\n' + (await f.evaluate(() => document.documentElement.outerHTML)); } catch {} }
-    text = html.replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, ' ').replace(/<\/?(div|p|br|li|tr|td|th|h\d|section|article|table|ul|ol)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#?\w+;/g, ' ').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
-    if (TIMES.test(text)) break;
-    await page.waitForTimeout(2500);
-  }
-  const re = /(?:^|\n)(?:\S{0,12} )?(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)(?: \S{0,12})?(?=\n|$)|(\d{1,2}:\d{2})(?:\s|-|–|—|to|Hrs\.?)*(\d{1,2}:\d{2})/gi;
+const h2t = (h) => String(h).replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, ' ').replace(/<\/?(div|p|br|li|tr|td|th|h\d|section|article|table|ul|ol|span|a|b|small|strong)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#?\w+;/g, ' ').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+const flat = (t) => {
+  const s = String(t).trim();
+  if (!/^[\[{]/.test(s)) return h2t(s);
+  try { const out = []; const w = (x) => { if (x == null) return; if (typeof x === 'string') out.push(h2t(x)); else if (typeof x === 'number') out.push(String(x)); else if (Array.isArray(x)) x.forEach(w); else Object.values(x).forEach(w); }; w(JSON.parse(s)); return out.join('\n'); } catch { return h2t(s); }
+};
+const nTimes = (t) => (String(t).match(/\d{1,2}:\d{2}/g) || []).length;
+function parseTT(text) {
+  const re = /(?:^|\n)[^\n]{0,20}?\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b[^\n]{0,20}(?=\n|$)|(\d{1,2}:\d{2})(?:\s|-|–|—|to|Hrs\.?)*(\d{1,2}:\d{2})/gi;
   const ev = []; let m;
   while ((m = re.exec(text))) ev.push(m[1] ? { d: m[1], at: m.index, end: m.index + m[0].length } : { s: m[2], e: m[3], at: m.index, end: m.index + m[0].length });
-  let day = null, seq = 0; const seen = new Set();
+  const out = [], seen = new Set(); let day = null;
   ev.forEach((x, i) => {
     if (x.d) { day = x.d[0].toUpperCase() + x.d.slice(1).toLowerCase(); return; }
     if (!day) return;
     const stop = ev[i + 1] ? ev[i + 1].at : text.length;
-    const lines = text.slice(x.end, stop).split('\n').map((l) => l.trim()).filter((l) => l && !/^(-|–|—|Hrs\.?)$/i.test(l)).slice(0, 6);
+    const lines = text.slice(x.end, stop).split('\n').map((l) => l.trim()).filter((l) => l && !/^(-|–|—|Hrs\.?|to)$/i.test(l)).slice(0, 6);
     const start = x.s.padStart(5, '0'), end = x.e.padStart(5, '0'), k = day + start + lines.join('~');
     if (seen.has(k)) return; seen.add(k);
     const ci = lines.findIndex((l) => /^[A-Z]{2,4}\d{2,3}-/.test(l));
-    const subject = ci > 0 ? lines[ci - 1] : lines.find((l) => !/^(room|makeup)/i.test(l)) || 'Class';
-    add('timetable', subject, `${day} ${start}`, { day, start, end, lines, makeup: lines.some((l) => /makeup/i.test(l)) }, seq++);
+    out.push({ day, start, end, lines, subject: ci > 0 ? lines[ci - 1] : lines.find((l) => !/^(room|makeup)/i.test(l)) || 'Class', makeup: lines.some((l) => /makeup/i.test(l)) });
   });
-  if (!seq) { notes.push(`TT-DEBUG url=${page.url()} len=${text.length} events=${ev.length} text=${text.slice(0, 500).replace(/\n/g, ' | ')}`); throw new Error('no timetable blocks'); }
+  return out;
+}
+export async function scrapeTimetable(page) {
+  const bodies = [];
+  const onResp = async (r) => {
+    try {
+      const u = r.url(), ct = r.headers()['content-type'] || '';
+      if (!/json|html|text|xml/.test(ct) || /\.(css|js|svg|png|jpg|woff2?)(\?|$)/.test(u)) return;
+      const t = await r.text();
+      if (/\d{1,2}:\d{2}\s*(?:Hrs\.?)?\s*(?:-|–|—|to)\s*\d{1,2}:\d{2}/i.test(t)) bodies.push(t);
+    } catch {}
+  };
+  const infos = [];
+  const tryPage = async (p, tag) => {
+    p.on('response', onResp);
+    let info = '';
+    try {
+      await goPage(p, '/student/class/schedule');
+      for (let i = 0; i < 6; i++) {
+        const inner = [], html = [];
+        for (const f of p.frames()) {
+          try { inner.push(await f.evaluate(() => (document.body ? document.body.innerText : ''))); } catch {}
+          try { html.push(await f.evaluate(() => document.documentElement.outerHTML)); } catch {}
+        }
+        const cs = [['inner', inner.join('\n').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n')], ['html', h2t(html.join('\n'))], ['net', bodies.map(flat).join('\n')]];
+        for (const [, text] of cs) { const out = parseTT(text); if (out.length) return out; }
+        info = `${tag} url=${p.url().slice(-40)} frames=${p.frames().length} inner(len=${cs[0][1].length},t=${nTimes(cs[0][1])}) html(len=${cs[1][1].length},t=${nTimes(cs[1][1])}) net(n=${bodies.length},t=${nTimes(cs[2][1])}) head=${cs[0][1].slice(0, 200).replace(/\n/g, '|')}`;
+        await p.waitForTimeout(2500);
+      }
+    } finally { p.off('response', onResp); }
+    infos.push(info);
+    return [];
+  };
+  let out = await tryPage(page, 'mobile');
+  if (!out.length) {
+    const p2 = await page.context().newPage();
+    try { await p2.setViewportSize({ width: 1366, height: 900 }); out = await tryPage(p2, 'desktop'); } finally { await p2.close().catch(() => {}); }
+  }
+  let seq = 0;
+  for (const b of out) add('timetable', b.subject, `${b.day} ${b.start}`, { day: b.day, start: b.start, end: b.end, lines: b.lines, makeup: b.makeup }, seq++);
+  if (!seq) { notes.unshift('TT-DEBUG ' + infos.join(' || ')); throw new Error('no timetable blocks'); }
 }
 
 export async function scrapeNotifications(page) {
