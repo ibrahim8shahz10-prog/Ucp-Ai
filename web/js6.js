@@ -1,4 +1,4 @@
-Function xDmy(t) { const o = []; String(t).replace(/(\d{4})-(\d{2})-(\d{2})/g, (m, y, mo, d) => o.push(Date.UTC(+y, +mo - 1, +d))); String(t).replace(/\b(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})\b/g, (m, d, mo, y) => o.push(Date.UTC(+y, +mo - 1, +d))); return o; }
+function xDmy(t) { const o = []; String(t).replace(/(\d{4})-(\d{2})-(\d{2})/g, (m, y, mo, d) => o.push(Date.UTC(+y, +mo - 1, +d))); String(t).replace(/\b(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})\b/g, (m, d, mo, y) => o.push(Date.UTC(+y, +mo - 1, +d))); return o; }
 function xActive(r) {
   const v = r.value || {}, today = Date.parse(new Date().toLocaleDateString('en-CA', { timeZone: tzone() }) + 'T00:00:00Z');
   const posted = xDmy(v.date || '')[0] ?? Date.parse(r.last_changed), fut = xDmy(`${v.title} ${v.body}`).filter((x) => x > posted);
