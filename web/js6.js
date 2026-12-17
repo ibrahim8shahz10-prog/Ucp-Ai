@@ -1,4 +1,4 @@
-function xDmy(t) { const o = []; String(t).replace(/(\d{4})-(\d{2})-(\d{2})/g, (m, y, mo, d) => o.push(Date.UTC(+y, +mo - 1, +d))); String(t).replace(/\b(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})\b/g, (m, d, mo, y) => o.push(Date.UTC(+y, +mo - 1, +d))); return o; }
+Function xDmy(t) { const o = []; String(t).replace(/(\d{4})-(\d{2})-(\d{2})/g, (m, y, mo, d) => o.push(Date.UTC(+y, +mo - 1, +d))); String(t).replace(/\b(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})\b/g, (m, d, mo, y) => o.push(Date.UTC(+y, +mo - 1, +d))); return o; }
 function xActive(r) {
   const v = r.value || {}, today = Date.parse(new Date().toLocaleDateString('en-CA', { timeZone: tzone() }) + 'T00:00:00Z');
   const posted = xDmy(v.date || '')[0] ?? Date.parse(r.last_changed), fut = xDmy(`${v.title} ${v.body}`).filter((x) => x > posted);
@@ -106,4 +106,6 @@ function markInfo(subj, label, v, parent) {
   if (total != null && got == null && p != null) got = Math.round(p * total) / 100;
   return { p, total, got, avg: t5.avg ?? v.avg ?? null, avgPct: false };
 }
+{ const bl = load; load = async function () { await bl(); const { data } = await sb.from('monitor_runs').select('details').eq('source', 'horizon').order('started_at', { ascending: false }).limit(12); S.tt = ((data || []).map((r) => (r.details || '').split(' | ').filter((x) => /^TT-DEBUG|^timetable/.test(x)).join('\n')).find((x) => x)) || ''; }; }
+{ const b = vTT; vTT = function () { const h = b(); return !by('timetable').length && S.tt ? h + `<div class="card sm mut body">${esc(S.tt)}</div>` : h; }; }
 // END js6
