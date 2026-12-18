@@ -57,8 +57,12 @@ function parseTT(raw) {
   flush();
   return out;
 }
+
 export async function scrapeTimetable(page) {
-  const bodies = [], infos = [];
+  const bodies = [];
+  let best = [], info = '';
+  const dc = (o) => new Set(o.map((x) => x.day)).size;
+  const keep = (o, tag) => { if (o.length && (dc(o) > dc(best) || (dc(o) === dc(best) && o.length > best.length))) { best = o; best.tag = tag; } };
   const onResp = async (r) => {
     try {
       const u = r.url(), ct = r.headers()['content-type'] || '';
@@ -67,33 +71,33 @@ export async function scrapeTimetable(page) {
       if (/\d{1,2}:\d{2}\s*(?:Hrs\.?)?\s*(?:-|–|—|to)\s*\d{1,2}:\d{2}/i.test(t)) bodies.push(t);
     } catch {}
   };
-  const tryPage = async (p, tag) => {
+  const tryPage = async (p, tag, order) => {
     p.on('response', onResp);
-    let info = '';
     try {
       await goPage(p, '/student/class/schedule');
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 5; i++) {
         const inner = [], html = [];
         for (const f of p.frames()) {
           try { inner.push(await f.evaluate(() => (document.body ? document.body.innerText : ''))); } catch {}
           try { html.push(await f.evaluate(() => document.documentElement.outerHTML)); } catch {}
         }
-        const innerT = inner.join('\n'), htmlT = h2t(html.join('\n')), netT = bodies.map(flat).join('\n');
-        for (const text of [innerT, htmlT, netT]) { const out = parseTT(text); if (out.length) return out; }
-        info = `${tag} t(inner=${nTimes(innerT)},html=${nTimes(htmlT)},net=${nTimes(netT)}) WIN-INNER=${win(innerT)} WIN-HTML=${win(htmlT)}`;
+        const src = { inner: inner.join('\n'), html: h2t(html.join('\n')), net: bodies.map(flat).join('\n') };
+        for (const k of order) keep(parseTT(src[k]), `${tag}/${k}`);
+        if (dc(best) >= 3) return;
+        info += `${tag} t(inner=${nTimes(src.inner)},html=${nTimes(src.html)},net=${nTimes(src.net)}) WIN=${win(src.html)} || `;
         await p.waitForTimeout(2500);
       }
     } finally { p.off('response', onResp); }
-    infos.push(info);
-    return [];
   };
-  let out = [];
-  const p2 = await page.context().newPage();
-  try { await p2.setViewportSize({ width: 1366, height: 900 }); out = await tryPage(p2, 'desktop'); } finally { await p2.close().catch(() => {}); }
-  if (!out.length) out = await tryPage(page, 'mobile');
-  let seq = 0;
-  for (const b of out) add('timetable', b.subject, `${b.day} ${b.start}`, { day: b.day, start: b.start, end: b.end, lines: b.lines, makeup: b.makeup }, seq++);
-  if (!seq) { notes.unshift('TT-DEBUG ' + infos.join(' || ')); throw new Error('no timetable blocks'); }
+  await tryPage(page, 'mobile', ['html', 'inner', 'net']);
+  if (dc(best) < 3) {
+    const p2 = await page.context().newPage();
+    try { await p2.setViewportSize({ width: 1366, height: 900 }); await tryPage(p2, 'desktop', ['html', 'inner', 'net']); } finally { await p2.close().catch(() => {}); }
+  }
+  let seq = 0; const cnt = {};
+  for (const b of best) { add('timetable', b.subject, `${b.day} ${b.start}`, { day: b.day, start: b.start, end: b.end, lines: b.lines, makeup: b.makeup }, seq++); cnt[b.day.slice(0, 3)] = (cnt[b.day.slice(0, 3)] || 0) + 1; }
+  if (!seq) { notes.unshift('TT-DEBUG ' + info); throw new Error('no timetable blocks'); }
+  notes.unshift(`TT-OK ${best.tag} ${JSON.stringify(cnt)}`);
 }
 
 export async function scrapeNotifications(page) {
