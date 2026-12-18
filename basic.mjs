@@ -29,25 +29,36 @@ const flat = (t) => {
   try { const out = []; const w = (x) => { if (x == null) return; if (typeof x === 'string') out.push(h2t(x)); else if (typeof x === 'number') out.push(String(x)); else if (Array.isArray(x)) x.forEach(w); else Object.values(x).forEach(w); }; w(JSON.parse(s)); return out.join('\n'); } catch { return h2t(s); }
 };
 const nTimes = (t) => (String(t).match(/\d{1,2}:\d{2}/g) || []).length;
-function parseTT(text) {
-  const re = /(?:^|\n)[^\n]{0,20}?\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b[^\n]{0,20}(?=\n|$)|(\d{1,2}:\d{2})(?:\s|-|–|—|to|Hrs\.?)*(\d{1,2}:\d{2})/gi;
-  const ev = []; let m;
-  while ((m = re.exec(text))) ev.push(m[1] ? { d: m[1], at: m.index, end: m.index + m[0].length } : { s: m[2], e: m[3], at: m.index, end: m.index + m[0].length });
-  const out = [], seen = new Set(); let day = null;
-  ev.forEach((x, i) => {
-    if (x.d) { day = x.d[0].toUpperCase() + x.d.slice(1).toLowerCase(); return; }
-    if (!day) return;
-    const stop = ev[i + 1] ? ev[i + 1].at : text.length;
-    const lines = text.slice(x.end, stop).split('\n').map((l) => l.trim()).filter((l) => l && !/^(-|–|—|Hrs\.?|to)$/i.test(l)).slice(0, 6);
-    const start = x.s.padStart(5, '0'), end = x.e.padStart(5, '0'), k = day + start + lines.join('~');
-    if (seen.has(k)) return; seen.add(k);
-    const ci = lines.findIndex((l) => /^[A-Z]{2,4}\d{2,3}-/.test(l));
-    out.push({ day, start, end, lines, subject: ci > 0 ? lines[ci - 1] : lines.find((l) => !/^(room|makeup)/i.test(l)) || 'Class', makeup: lines.some((l) => /makeup/i.test(l)) });
-  });
+const win = (t) => { const i = String(t).search(/\d{1,2}:\d{2}/); return i < 0 ? 'none' : String(t).slice(Math.max(0, i - 160), i + 330).replace(/\n/g, '|'); };
+const DN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const DAYRE = /^\W{0,4}(mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/i;
+const full = (w) => DN.find((d) => d.toLowerCase().startsWith(w.slice(0, 3).toLowerCase()));
+const RNG = /(\d{1,2}:\d{2})\s*(?:[AaPp][Mm])?\s*(?:-|–|—|to)\s*(\d{1,2}:\d{2})/;
+function parseTT(raw) {
+  let t = String(raw).replace(/\u00a0/g, ' ').replace(/(\d{1,2}:\d{2}):\d{2}/g, '$1').replace(/\bHrs\.?/gi, ' ');
+  t = t.replace(/(\d{1,2}):(\d{2})[ \t]*\n+[ \t]*(?:(?:-|–|—|to)[ \t]*\n*[ \t]*)?(\d{1,2}):(\d{2})/g, (m, a, b, c, d) => { const s = +a * 60 + +b, e = +c * 60 + +d; return e > s && e - s <= 180 ? `${a}:${b} - ${c}:${d}` : m; });
+  const lines = t.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const hasNames = lines.some((l) => l.length <= 40 && DAYRE.test(l));
+  let day = null, cur = null; const out = [], seen = new Set();
+  const flush = () => {
+    if (!cur) return;
+    const ls = cur.lines.filter((l) => !/^(-|–|—|to)$/i.test(l)).slice(0, 6), k = cur.day + cur.start + ls.join('~');
+    if (!seen.has(k)) { seen.add(k); const ci = ls.findIndex((l) => /^[A-Z]{2,4}\d{2,3}-/.test(l)); out.push({ day: cur.day, start: cur.start, end: cur.end, lines: ls, subject: ci > 0 ? ls[ci - 1] : ls.find((l) => !/^(room|makeup)/i.test(l)) || 'Class', makeup: ls.some((l) => /makeup/i.test(l)) }); }
+    cur = null;
+  };
+  for (const l of lines) {
+    const dn = l.length <= 40 && l.match(DAYRE);
+    if (dn && !RNG.test(l)) { flush(); day = full(dn[1]); continue; }
+    if (!hasNames) { const dm = l.length <= 40 && l.match(/(\d{4})-(\d{2})-(\d{2})/); if (dm && !RNG.test(l)) { flush(); day = DN[new Date(Date.UTC(+dm[1], +dm[2] - 1, +dm[3])).getUTCDay()]; continue; } }
+    const m = l.match(RNG);
+    if (m && day) { flush(); const rest = l.replace(m[0], '').replace(/^[\s|·:,-]+|[\s|·:,-]+$/g, ''); cur = { day, start: m[1].padStart(5, '0'), end: m[2].padStart(5, '0'), lines: rest ? [rest] : [] }; continue; }
+    if (cur) cur.lines.push(l);
+  }
+  flush();
   return out;
 }
 export async function scrapeTimetable(page) {
-  const bodies = [];
+  const bodies = [], infos = [];
   const onResp = async (r) => {
     try {
       const u = r.url(), ct = r.headers()['content-type'] || '';
@@ -56,7 +67,6 @@ export async function scrapeTimetable(page) {
       if (/\d{1,2}:\d{2}\s*(?:Hrs\.?)?\s*(?:-|–|—|to)\s*\d{1,2}:\d{2}/i.test(t)) bodies.push(t);
     } catch {}
   };
-  const infos = [];
   const tryPage = async (p, tag) => {
     p.on('response', onResp);
     let info = '';
@@ -68,20 +78,19 @@ export async function scrapeTimetable(page) {
           try { inner.push(await f.evaluate(() => (document.body ? document.body.innerText : ''))); } catch {}
           try { html.push(await f.evaluate(() => document.documentElement.outerHTML)); } catch {}
         }
-        const cs = [['inner', inner.join('\n').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n')], ['html', h2t(html.join('\n'))], ['net', bodies.map(flat).join('\n')]];
-        for (const [, text] of cs) { const out = parseTT(text); if (out.length) return out; }
-        info = `${tag} url=${p.url().slice(-40)} frames=${p.frames().length} inner(len=${cs[0][1].length},t=${nTimes(cs[0][1])}) html(len=${cs[1][1].length},t=${nTimes(cs[1][1])}) net(n=${bodies.length},t=${nTimes(cs[2][1])}) head=${cs[0][1].slice(0, 200).replace(/\n/g, '|')}`;
+        const innerT = inner.join('\n'), htmlT = h2t(html.join('\n')), netT = bodies.map(flat).join('\n');
+        for (const text of [innerT, htmlT, netT]) { const out = parseTT(text); if (out.length) return out; }
+        info = `${tag} t(inner=${nTimes(innerT)},html=${nTimes(htmlT)},net=${nTimes(netT)}) WIN-INNER=${win(innerT)} WIN-HTML=${win(htmlT)}`;
         await p.waitForTimeout(2500);
       }
     } finally { p.off('response', onResp); }
     infos.push(info);
     return [];
   };
-  let out = await tryPage(page, 'mobile');
-  if (!out.length) {
-    const p2 = await page.context().newPage();
-    try { await p2.setViewportSize({ width: 1366, height: 900 }); out = await tryPage(p2, 'desktop'); } finally { await p2.close().catch(() => {}); }
-  }
+  let out = [];
+  const p2 = await page.context().newPage();
+  try { await p2.setViewportSize({ width: 1366, height: 900 }); out = await tryPage(p2, 'desktop'); } finally { await p2.close().catch(() => {}); }
+  if (!out.length) out = await tryPage(page, 'mobile');
   let seq = 0;
   for (const b of out) add('timetable', b.subject, `${b.day} ${b.start}`, { day: b.day, start: b.start, end: b.end, lines: b.lines, makeup: b.makeup }, seq++);
   if (!seq) { notes.unshift('TT-DEBUG ' + infos.join(' || ')); throw new Error('no timetable blocks'); }
