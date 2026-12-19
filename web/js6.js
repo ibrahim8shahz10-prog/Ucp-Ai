@@ -113,6 +113,6 @@ function markInfo(subj, label, v, parent) {
 { const b3 = vTT; vTT = function () {
   const t = by('timetable'), r = S.run, ln = (r?.details || '').split(' | ').filter((x) => /^TT-OK|^TT-DEBUG|^timetable/.test(x)).join('\n') || S.tt || '';
   const raw = t.slice(0, 3).map((x) => JSON.stringify({ key: x.record_key.slice(0, 55), day: x.value.day, start: x.value.start })).join('\n');
-  return b3() + `<div class="card sm mut body">Last check: ${esc(r?.status || '—')} ${r ? when(r.started_at) : ''}\n${esc(ln)}${raw ? '\nSAVED SAMPLE:\n' + esc(raw) : ''}</div>`;
+  return b3() + `<div class="card sm mut body">Last check: ${esc(r?.status || '—')} ${r ? when(r.started_at) : ''}\n${esc(ln.slice(0, 1400))}${raw ? '\nSAVED SAMPLE:\n' + esc(raw) : ''}</div>`;
 }; }
 // END js6
