@@ -109,4 +109,10 @@ function markInfo(subj, label, v, parent) {
 { const bl = load; load = async function () { await bl(); const { data } = await sb.from('monitor_runs').select('details').eq('source', 'horizon').order('started_at', { ascending: false }).limit(12); S.tt = ((data || []).map((r) => (r.details || '').split(' | ').filter((x) => /^TT-DEBUG|^timetable/.test(x)).join('\n')).find((x) => x)) || ''; }; }
 { const b = vTT; vTT = function () { const h = b(); return !by('timetable').length && S.tt ? h + `<div class="card sm mut body">${esc(S.tt)}</div>` : h; }; }
 { const b2 = vTT; vTT = function () { const t = by('timetable'), c = {}; t.forEach((r) => (c[r.value.day] = (c[r.value.day] || 0) + 1)); return b2() + (t.length ? `<div class="card sm mut">Saved classes per day: ${DAYS.map((d) => d.slice(0, 3) + ' ' + (c[d] || 0)).join(' · ')}</div>` : ''); }; }
+{ const bl2 = load; load = async function () { await bl2(); S.R.forEach((r) => { if (r.kind === 'timetable') { const d = String(r.value?.day || r.label || '').match(/(mon|tue|wed|thu|fri|sat|sun)/i); if (d) r.value.day = DAYS.find((x) => x.toLowerCase().startsWith(d[1].toLowerCase())); } }); }; }
+{ const b3 = vTT; vTT = function () {
+  const t = by('timetable'), r = S.run, ln = (r?.details || '').split(' | ').filter((x) => /^TT-OK|^TT-DEBUG|^timetable/.test(x)).join('\n') || S.tt || '';
+  const raw = t.slice(0, 3).map((x) => JSON.stringify({ key: x.record_key.slice(0, 55), day: x.value.day, start: x.value.start })).join('\n');
+  return b3() + `<div class="card sm mut body">Last check: ${esc(r?.status || '—')} ${r ? when(r.started_at) : ''}\n${esc(ln)}${raw ? '\nSAVED SAMPLE:\n' + esc(raw) : ''}</div>`;
+}; }
 // END js6
