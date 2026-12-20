@@ -115,4 +115,9 @@ function markInfo(subj, label, v, parent) {
   const raw = t.slice(0, 3).map((x) => JSON.stringify({ key: x.record_key.slice(0, 55), day: x.value.day, start: x.value.start })).join('\n');
   return b3() + `<div class="card sm mut body">Last check: ${esc(r?.status || '—')} ${r ? when(r.started_at) : ''}\n${esc(ln.slice(0, 1400))}${raw ? '\nSAVED SAMPLE:\n' + esc(raw) : ''}</div>`;
 }; }
+classCard = function (x) {
+  const v = x.value, rest = (v.lines || []).filter((l) => l !== x.subject && !DAYS.includes(l));
+  const today = new Date().toLocaleDateString('en-US', { weekday: 'long', timeZone: tzone() });
+  return `<div class="card ${v.day === today ? 'today' : ''}"><div class="row"><b>${esc(x.subject)}</b>${v.start ? `<span class="chip">${esc(v.start)}${v.end ? '–' + esc(v.end) : ''}</span>` : ''}</div><div class="sm mut">${esc(rest.join(' · '))}${v.makeup ? ' <span class="warn">· Makeup</span>' : ''}</div></div>`;
+};
 // END js6
