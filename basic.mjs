@@ -58,48 +58,75 @@ function parseTT(raw) {
   return out;
 }
 export async function scrapeTimetable(page) {
-  const bodies = [], infos = [];
-  let best = [];
-  const dc = (o) => new Set(o.map((x) => x.day)).size;
-  const keep = (o, tag) => { if (o.length && (dc(o) > dc(best) || (dc(o) === dc(best) && o.length > best.length))) { best = o; best.tag = tag; } };
-  const onResp = async (r) => {
-    try {
-      const u = r.url(), ct = r.headers()['content-type'] || '';
-      if (!/json|html|text|xml/.test(ct) || /\.(css|js|svg|png|jpg|woff2?)(\?|$)/.test(u)) return;
-      const t = await r.text();
-      if (/\d{1,2}:\d{2}\s*(?:Hrs\.?)?\s*(?:-|–|—|to)\s*\d{1,2}:\d{2}/i.test(t)) bodies.push(t);
-    } catch {}
+  const RNG = /(\d{1,2}:\d{2})\s*(?:[AaPp][Mm])?\s*(?:-|–|—|~|to)\s*(\d{1,2}:\d{2})/i;
+  const DN = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const pull = async (p) => {
+    const out = [];
+    for (const f of p.frames()) {
+      try {
+        out.push(...(await f.evaluate(() => {
+          const CODE = /^[A-Z]{2,4}\d{2,3}-/, DAY = /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/i;
+          const own = (e) => [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).join(' ').trim();
+          const vis = (e) => e.getClientRects().length > 0;
+          const isSeed = (e) => CODE.test(own(e)) || /^makeup class/i.test(own(e));
+          const all = [...document.querySelectorAll('body *')];
+          const days = all.filter((e) => DAY.test(own(e)));
+          const seeds = all.filter((e) => vis(e) && isSeed(e));
+          const cards = [];
+          for (const s of seeds) {
+            let c = s;
+            while (c.parentElement && c.parentElement !== document.body) {
+              const par = c.parentElement;
+              if ([...par.querySelectorAll('*')].filter((e) => vis(e) && isSeed(e)).length > 1) break;
+              c = par;
+            }
+            if (!cards.includes(c)) cards.push(c);
+          }
+          return cards.map((c) => {
+            let day = null;
+            for (const d of days) if (d.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) day = own(d);
+            const hid = [];
+            for (const e of [c, ...c.querySelectorAll('*')]) {
+              for (const a of e.attributes) hid.push(a.value);
+              for (const ps of ['::before', '::after']) { const v = getComputedStyle(e, ps).content; if (v && v !== 'none' && v !== 'normal') hid.push(v.replace(/^["']|["']$/g, '')); }
+            }
+            return { day, lines: (c.innerText || '').split('\n').map((s) => s.trim()).filter(Boolean), hid: hid.join(' | ').slice(0, 3000), html: c.outerHTML.slice(0, 900) };
+          });
+        })));
+      } catch {}
+    }
+    return out;
   };
-  const tryPage = async (p, tag) => {
-    p.on('response', onResp);
-    let info = '';
-    try {
-      await goPage(p, '/student/class/schedule');
-      for (let i = 0; i < 4; i++) {
-        const inner = [], html = [], dom = [];
-        for (const f of p.frames()) {
-          try { inner.push(await f.evaluate(() => (document.body ? document.body.innerText : ''))); } catch {}
-          try { html.push(await f.evaluate(() => document.documentElement.outerHTML)); } catch {}
-          try { dom.push((await f.evaluate(() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), a = []; let n; while ((n = w.nextNode())) { const e = n.parentElement; if (e && /^(SCRIPT|STYLE|NOSCRIPT)$/.test(e.tagName)) continue; const t = n.textContent.replace(/\s+/g, ' ').trim(); if (t) a.push(t); } return a; })).join('\n')); } catch {}
-        }
-        const src = { dom: dom.join('\n'), html: h2t(html.join('\n')), inner: inner.join('\n'), net: bodies.map(flat).join('\n') };
-        for (const k of ['dom', 'html', 'inner', 'net']) keep(parseTT(src[k]), `${tag}/${k}`);
-        if (dc(best) >= 3) return;
-        info = `${tag} t(dom=${nTimes(src.dom)},html=${nTimes(src.html)},inner=${nTimes(src.inner)}) dayWords=${(src.dom.match(/\b(monday|tuesday|wednesday|thursday|friday)\b/gi) || []).length} WIN-DOM=${win(src.dom)} WIN-HTML=${win(src.html)}`;
-        await p.waitForTimeout(2500);
-      }
-    } finally { p.off('response', onResp); }
-    infos.push(info);
-  };
-  await tryPage(page, 'mobile');
-  if (dc(best) < 3) {
+  let cards = [];
+  await goPage(page, '/student/class/schedule');
+  for (let i = 0; i < 5 && !cards.length; i++) { cards = await pull(page); if (!cards.length) await page.waitForTimeout(2500); }
+  if (!cards.length) {
     const p2 = await page.context().newPage();
-    try { await p2.setViewportSize({ width: 1366, height: 900 }); await tryPage(p2, 'desktop'); } finally { await p2.close().catch(() => {}); }
+    try {
+      await p2.setViewportSize({ width: 1366, height: 900 });
+      await goPage(p2, '/student/class/schedule');
+      for (let i = 0; i < 4 && !cards.length; i++) { cards = await pull(p2); if (!cards.length) await p2.waitForTimeout(2500); }
+    } finally { await p2.close().catch(() => {}); }
   }
-  let seq = 0; const cnt = {};
-  for (const b of best) { add('timetable', b.subject, `${b.day} ${b.start}`, { day: b.day, start: b.start, end: b.end, lines: b.lines, makeup: b.makeup }, seq++); cnt[b.day.slice(0, 3)] = (cnt[b.day.slice(0, 3)] || 0) + 1; }
-  if (!seq) { notes.unshift('TT-DEBUG ' + infos.join(' || ').slice(0, 1300)); throw new Error('no timetable blocks'); }
-  notes.unshift(`TT-OK ${best.tag} ${JSON.stringify(cnt)}`);
+  const idx = {}, cnt = {}; let seq = 0, withTime = 0;
+  for (const c of cards) {
+    const day = DN.find((d) => d.toLowerCase() === String(c.day || '').toLowerCase());
+    if (!day) continue;
+    let start = '', end = '';
+    const m = (c.lines.join(' | ') + ' | ' + c.hid).match(RNG);
+    if (m) { start = m[1]; end = m[2]; }
+    else { const ts = [...new Set(c.hid.match(/\b\d{1,2}:\d{2}\b/g) || [])]; if (ts.length >= 2) { start = ts[0]; end = ts[1]; } else if (ts.length === 1) start = ts[0]; }
+    if (start) { start = start.padStart(5, '0'); end = end ? end.padStart(5, '0') : ''; withTime++; }
+    const lines = c.lines.filter((l) => !DN.some((d) => d.toLowerCase() === l.toLowerCase()) && !RNG.test(l)).slice(0, 8);
+    const i = (idx[day] = idx[day] === undefined ? 0 : idx[day] + 1);
+    const ci = lines.findIndex((l) => /^[A-Z]{2,4}\d{2,3}-/.test(l));
+    const subject = ci > 0 ? lines[ci - 1] : lines.find((l) => !/^(room|makeup)/i.test(l)) || 'Class';
+    add('timetable', subject, `${day} ${start || '#' + i}`, { day, start, end, lines, makeup: lines.some((l) => /makeup/i.test(l)), ord: i }, seq++);
+    cnt[day.slice(0, 3)] = (cnt[day.slice(0, 3)] || 0) + 1;
+  }
+  if (!seq) { notes.unshift(`TT-DEBUG cards=${cards.length} first=${JSON.stringify(cards[0] || {}).slice(0, 900)}`); throw new Error('no timetable blocks'); }
+  if (!withTime) notes.unshift(`TT-CARD ${JSON.stringify(cards[0].lines).slice(0, 200)} HID=${cards[0].hid.slice(0, 250)} HTML=${cards[0].html}`);
+  notes.unshift(`TT-OK ${withTime}/${seq} with time ${JSON.stringify(cnt)}`);
 }
 
 export async function scrapeNotifications(page) {
