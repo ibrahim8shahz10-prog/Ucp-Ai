@@ -85,7 +85,7 @@ async function scrapeGradebook(page, links, subject) {
   }
 }
 
-export async function scrapeCourses(page, ctx, wanted) {
+export async function scrapeCourses(page, ctx, wanted, only = null) {
   await goPage(page, '/student/results');
   const lines = await linesOf(page), courses = [];
   let start = lines.findIndex((l) => /^OBE RESULT/i.test(l)) + 1;
@@ -106,11 +106,12 @@ export async function scrapeCourses(page, ctx, wanted) {
       if (lost(p)) throw new StopError('auth_failed', 'session lost opening ' + c.code);
       const links = await tabLinks(p);
       const step = async (k, fn) => { try { return await fn(); } catch (e) { if (e instanceof StopError) throw e; ok[k] = false; notes.push(`${k} ${c.code}: ${String(e.message).slice(0, 100)}`); return null; } };
-      await step('announcement', () => scrapeAnnouncements(p, links, subject));
-      await step('outline', () => scrapeRows(p, links, subject, 'Course Outline', 'outline', true));
-      await step('assessment', () => scrapeRows(p, links, subject, 'Assessments', 'assessment'));
-      await step('assessment', () => scrapeRows(p, links, subject, 'Submission', 'submission'));
-      await step('marks', () => scrapeGradebook(p, links, subject));
+      const on = (k) => !only || only.has(k);
+      if (on('announcement')) await step('announcement', () => scrapeAnnouncements(p, links, subject));
+      if (!only) await step('outline', () => scrapeRows(p, links, subject, 'Course Outline', 'outline', true));
+      const a = only ? null : await step('assessment', () => scrapeRows(p, links, subject, 'Assessments', 'assessment'));
+      const s = only ? null : await step('assessment', () => scrapeRows(p, links, subject, 'Submission', 'submission'));
+      if (on('marks')) await step('marks', () => scrapeGradebook(p, links, subject, [...(a || []), ...(s || [])]));
     } catch (e) {
       if (e instanceof StopError) throw e;
       Object.keys(ok).forEach((k) => (ok[k] = false));
@@ -123,8 +124,7 @@ export async function scrapeCourses(page, ctx, wanted) {
     try { while (queue.length) await runOne(p, queue.shift()); } finally { await p.close().catch(() => {}); }
   });
   await Promise.all(workers);
-  Object.entries(ok).forEach(([k, v]) => v && okKinds.add(k));
-  if (ok.assessment) okKinds.add('submission');
+  Object.entries(ok).forEach(([k, v]) => v && (!only || only.has(k)) && okKinds.add(k));
+  if (ok.assessment && !only) okKinds.add('submission');
 }
 // END course
-                                                                                                                           
