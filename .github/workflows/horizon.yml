@@ -3,6 +3,13 @@ on:
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: full or light
+        default: full
+      sections:
+        description: sections for light mode
+        default: attendance,timetable,marks,announcements
 concurrency: horizon
 jobs:
   scrape:
@@ -31,6 +38,8 @@ jobs:
       - if: steps.cfg.outputs.due == 'true'
         run: node scrape.mjs
         env:
+          MODE: ${{ inputs.mode }}
+          SECTIONS: ${{ inputs.sections }}
           HORIZON_SESSION: ${{ secrets.HORIZON_SESSION }}
           MS_SESSION: ${{ secrets.MS_SESSION }}
           MS_EMAIL: ${{ secrets.MS_EMAIL }}
@@ -39,4 +48,3 @@ jobs:
           INGEST_URL: ${{ secrets.INGEST_URL }}
           INGEST_TOKEN: ${{ secrets.INGEST_TOKEN }}
           USER_ID: ${{ secrets.USER_ID }}
-          
