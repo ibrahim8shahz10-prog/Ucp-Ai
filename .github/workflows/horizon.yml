@@ -10,6 +10,9 @@ on:
       sections:
         description: sections for light mode
         default: attendance,timetable,marks,announcements
+      focus:
+        description: keyword
+        default: ''
 concurrency: horizon
 jobs:
   scrape:
@@ -40,6 +43,7 @@ jobs:
         env:
           MODE: ${{ inputs.mode }}
           SECTIONS: ${{ inputs.sections }}
+          FOCUS: ${{ inputs.focus }}
           HORIZON_SESSION: ${{ secrets.HORIZON_SESSION }}
           MS_SESSION: ${{ secrets.MS_SESSION }}
           MS_EMAIL: ${{ secrets.MS_EMAIL }}
