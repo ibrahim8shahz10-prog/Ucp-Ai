@@ -5,6 +5,7 @@ import { scrapeCourses } from './course.mjs';
 
 const FULL = process.env.MODE !== 'light';
 const SEC = new Set((process.env.SECTIONS || 'attendance,timetable,marks,announcements').split(',').map((x) => x.trim()).filter(Boolean));
+const FOCUS = (process.env.FOCUS || '').toLowerCase().split(/\s+/).filter((w) => w.length > 3);
 
 async function send(status, details, state) {
   const known = status === 'ok';
@@ -49,7 +50,7 @@ try {
   }
   const only = FULL ? null : new Set([...(SEC.has('marks') ? ['marks'] : []), ...(SEC.has('announcements') ? ['announcement'] : [])]);
   if (FULL || only.size) {
-    await scrapeCourses(page, ctx, cfg.subjects || [], only).catch((e) => { if (e instanceof StopError) throw e; notes.push(`courses: ${String(e.message).slice(0, 160)}`); });
+    await scrapeCourses(page, ctx, FOCUS.length ? FOCUS : cfg.subjects || [], only).catch((e) => { if (e instanceof StopError) throw e; notes.push(`courses: ${String(e.message).slice(0, 160)}`); });
   }
   if (!okKinds.size) status = 'layout_changed';
 } catch (e) {
