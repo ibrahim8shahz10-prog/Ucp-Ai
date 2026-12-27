@@ -97,6 +97,7 @@ export async function scrapeCourses(page, ctx, wanted, only = null) {
   const hrefs = await page.evaluate(() => { const m = {}; document.querySelectorAll('a[href]').forEach((a) => { const mm = (a.innerText || '').match(/\b[A-Z]{2,4}\d{2,3}\b/); if (mm && !m[mm[0]]) m[mm[0]] = a.href; }); return m; });
   const ok = { announcement: true, outline: true, assessment: true, marks: true };
   const queue = courses.filter((c) => !wanted.length || wanted.some((w) => `${c.name} ${c.code}`.toLowerCase().includes(w.toLowerCase())));
+  if (wanted.length && !queue.length) queue.push(...courses);
   const runOne = async (p, c) => {
     const subject = `${c.name} (${c.code})`;
     try {
